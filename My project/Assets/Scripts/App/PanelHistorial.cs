@@ -505,8 +505,7 @@ namespace Composta.App
                 eventos.Add((r.FechaUtc, Tema.AcentoSimulacion, $"<b>Medición</b> · {r.Temperatura.ToString("F1", C)} °C · {r.Humedad.ToString("F0", C)} % · {r.PesoKg.ToString("0.##", C)} kg · {UIFabrica.SinRich(r.Usuario)}" +
                                                                 (string.IsNullOrEmpty(r.Nota) ? "" : $" · <i>{UIFabrica.SinRich(r.Nota)}</i>")));
             foreach (var v in EditorLote.VolteosOrdenados(l))
-                eventos.Add((v.FechaUtc, Tema.Aviso, "<b>Volteo</b>" + (v.ConRiego ? " con riego" : "") +
-                                                     (v.ConMaterialSeco ? (v.ConRiego ? " y material seco" : " con material seco") : "") +
+                eventos.Add((v.FechaUtc, Tema.Aviso, "<b>Volteo</b>" + EditorLote.DescribirExtras(v, EditorLote.AporteDe(l, v)) +
                                                      $" · {UIFabrica.SinRich(v.Usuario)}" + (string.IsNullOrEmpty(v.Nota) ? "" : $" · <i>{UIFabrica.SinRich(v.Nota)}</i>")));
             foreach (var c in l.Comandos ?? new List<Comando>())
                 if (c != null && c.Tipo != TipoComando.Aporte && c.Tipo != TipoComando.ProbFalla)

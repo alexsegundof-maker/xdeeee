@@ -233,7 +233,8 @@ namespace Composta.Core.Exportacion
         static void Volteos(HojaExcel h, IReadOnlyList<Lote> lotes, TimeZoneInfo zona, bool conLote)
         {
             if (conLote) h.Columna("Lote", 9).Columna("Compostera", 16);
-            h.Columna("Fecha del volteo", 18).Columna("Días desde el anterior", 14).Columna("Con riego", 10).Columna("Con material seco", 13)
+            h.Columna("Fecha del volteo", 18).Columna("Días desde el anterior", 14).Columna("Con riego", 10).Columna("Agua (L)", 10)
+             .Columna("Con material seco", 13).Columna("Material seco (kg)", 13).Columna("Material", 16)
              .Columna("Registró", 16).Columna("Nota", 40).Columna("Corregido por", 16).Columna("Corregido el", 18);
             int n = 0;
             foreach (var l in lotes)
@@ -246,8 +247,12 @@ namespace Composta.Core.Exportacion
                     if (conLote) { fila.Add(Celda.T(EtiquetaCorta(l))); fila.Add(Celda.T(l.Compostera)); }
                     fila.Add(Fecha(v.FechaUtc, zona));
                     fila.Add(anterior > 0 ? Celda.N(Math.Round(new TimeSpan(v.FechaUtc - anterior).TotalDays, 1), EstiloCelda.Decimal1) : Celda.Vacia);
+                    var ap = EditorLote.AporteDe(l, v);
                     fila.Add(Celda.T(v.ConRiego ? "Sí" : "No"));
+                    fila.Add(v.LitrosAgua > 0f ? Celda.N(v.LitrosAgua, EstiloCelda.Decimal1) : Celda.Vacia);
                     fila.Add(Celda.T(v.ConMaterialSeco ? "Sí" : "No"));
+                    fila.Add(ap != null ? Celda.N(ap.Kg, EstiloCelda.Decimal2) : Celda.Vacia);
+                    fila.Add(ap != null ? Celda.T(Materiales.NombreDe(ap)) : Celda.Vacia);
                     fila.Add(Celda.T(v.Usuario)); fila.Add(Celda.T(v.Nota)); fila.Add(Celda.T(v.EditadoPor));
                     fila.Add(string.IsNullOrEmpty(v.EditadoPor) ? Celda.Vacia : Fecha(v.EditadoUtc, zona));
                     h.Fila(fila.ToArray());

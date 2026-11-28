@@ -121,6 +121,8 @@ namespace Composta.Core.Campo
                     agua += a.Kg * Materiales.HumedadDe(a) / 100.0;
                     masa += a.Kg;
                 }
+            float litros = AnalisisCampo.AguaEntre(l, ultima.FechaUtc, hastaUtc);      // agua agregada al voltear
+            agua += litros; masa += litros;
             return (float)(agua / masa * 100.0);
         }
 

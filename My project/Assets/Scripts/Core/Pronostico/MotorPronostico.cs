@@ -61,17 +61,24 @@ namespace Composta.Core.Pronostico
             if (lote == null) throw new ArgumentNullException(nameof(lote));
             var regs = Campo.AnalisisCampo.Ordenados(lote);
             var ultimo = regs.Count > 0 ? regs[regs.Count - 1] : null;
-            var p = PerfilComposta.Crear(lote.Tipo, ultimo != null ? ultimo.PesoKg : lote.PesoKg, true);
+            // Lo que entró después de medir (aportaciones y agua de los volteos) también cuenta para el punto de partida
+            float agregado = ultimo != null ? Campo.AnalisisCampo.AportadoEntre(lote, ultimo.FechaUtc, long.MaxValue) : 0f;
+            var p = PerfilComposta.Crear(lote.Tipo, ultimo != null ? ultimo.PesoKg + agregado : lote.PesoKg, true);
             // C:N real de la mezcla (carga inicial + aportaciones): así lo que aportas cambia el pronóstico
             var balance = Campo.BalanceLote.Calcular(lote);
             p.RelacionCN = balance.TieneDatos ? RangosParametros.De(ModoLote.Manual, Parametro.RelacionCN).Limitar(balance.RelacionCN) : lote.RelacionCN;
             p.Aislamiento = lote.Aislamiento;
             p.TempAmbiente = lote.TempAmbiente;
-            p.HumedadInicial = ultimo != null ? ultimo.Humedad : lote.HumedadInicial;
+            p.HumedadInicial = ultimo == null ? lote.HumedadInicial
+                             : agregado > 0f && balance.HumedadActualPct.HasValue
+                                 ? Math.Max(Materiales.HumedadMin, Math.Min(Materiales.HumedadMax, balance.HumedadActualPct.Value))
+                                 : ultimo.Humedad;
             var r = Proyectar(new SistemaComposta(p, semilla), p);
             r.Supuestos = (ultimo != null
                 ? string.Format(CultureInfo.InvariantCulture, "Parte de tu última medición ({0:0.#} kg, {1:F0} % de humedad) y de la C:N de tu mezcla ({2:F0}). ",
-                                ultimo.PesoKg, ultimo.Humedad, p.RelacionCN)
+                                ultimo.PesoKg, ultimo.Humedad, p.RelacionCN) +
+                  (agregado > 0f ? string.Format(CultureInfo.InvariantCulture, "Suma {0:0.#} kg agregados después de medir (humedad estimada {1:F0} %). ",
+                                                 agregado, p.HumedadInicial) : "")
                 : "Aún no hay mediciones: parte de los valores típicos del tipo de compostera. ") + r.Supuestos;
             return r;
         }

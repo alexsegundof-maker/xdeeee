@@ -167,7 +167,9 @@ namespace Composta.Core.Lotes
                 var t = Dia(x.dia + 1, 15);
                 if (x.t < 40f || t >= limite || t > ahoraUtc) continue;
                 bool riego = x.h < 45f;
-                eventos.Add((t, () => Ok(EditorLote.AgregarVolteo(l, t, riego, false, riego ? "Estaba seca: se regó al voltear" : "", UsuarioB, t), "volteo")));
+                float litros = riego ? Campo.AnalisisCampo.LitrosParaHumedad(x.p, x.h, 55f) : 0f;     // lo que sugiere la app
+                eventos.Add((t, () => Ok(EditorLote.AgregarVolteo(l, t, riego, litros, false, 0f, MaterialEspecifico.Hojarasca,
+                                                                  riego ? "Estaba seca: se regó al voltear" : "", UsuarioB, t), "volteo")));
             }
             eventos.Sort((x, y) => x.t.CompareTo(y.t));
             foreach (var ev in eventos) ev.accion();

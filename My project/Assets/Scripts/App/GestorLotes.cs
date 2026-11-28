@@ -247,15 +247,21 @@ namespace Composta.App
 
         // ---------------- Volteos (Control Manual) ----------------
         // Fecha vacía = ahora. Al editar, si la fecha mostrada no cambió se conserva exacta.
-        public bool RegistrarVolteo(string fechaTexto, bool conRiego, bool conMaterialSeco, string nota, out string mensaje)
+        public bool RegistrarVolteo(string fechaTexto, bool conRiego, string litrosTexto, bool conMaterialSeco, string kgTexto,
+                                    MaterialEspecifico materialSeco, string nota, out string mensaje)
         {
             if (!svc.Sesion.Puede(Permiso.RegistrarInformes)) { mensaje = "Tu rol no permite registrar volteos."; return false; }
             if (LoteActual == null) { mensaje = "No hay un lote activo. Crea una composta primero."; return false; }
             if (!ValidadorFechaMedicion.Validar(fechaTexto, Zona, AhoraUtc, out DateTime fecha, out mensaje)) return false;
-            return Modificar(l => EditorLote.AgregarVolteo(l, fecha, conRiego, conMaterialSeco, nota, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
+            if (!LeerCantidades(conRiego, litrosTexto, conMaterialSeco, kgTexto, out float litros, out float kg, out mensaje)) return false;
+            if (!Modificar(l => EditorLote.AgregarVolteo(l, fecha, conRiego, litros, conMaterialSeco, kg, materialSeco, nota, Usuario, AhoraUtc),
+                           AlCambiarRegistros, out mensaje)) return false;
+            if (kg > 0f) AlCambiarAportes?.Invoke(LoteActual);       // el material seco entra como aportación
+            return true;
         }
 
-        public bool ActualizarVolteo(string id, string fechaTexto, bool conRiego, bool conMaterialSeco, string nota, out string mensaje)
+        public bool ActualizarVolteo(string id, string fechaTexto, bool conRiego, string litrosTexto, bool conMaterialSeco, string kgTexto,
+                                     MaterialEspecifico materialSeco, string nota, out string mensaje)
         {
             if (!svc.Sesion.Puede(Permiso.EditarRegistros)) { mensaje = "Tu rol no permite corregir volteos."; return false; }
             var actual = LoteActual?.Volteos?.Find(x => x != null && x.Id == id);
@@ -264,13 +270,51 @@ namespace Composta.App
             string t = (fechaTexto ?? "").Trim();
             if (t == ValidadorFechaMedicion.Formatear(actual.FechaUtc, Zona)) fecha = new DateTime(actual.FechaUtc, DateTimeKind.Utc);
             else if (!ValidadorFechaMedicion.Validar(t, Zona, AhoraUtc, out fecha, out mensaje)) return false;
-            return Modificar(l => EditorLote.EditarVolteo(l, id, fecha, conRiego, conMaterialSeco, nota, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
+            if (!LeerCantidades(conRiego, litrosTexto, conMaterialSeco, kgTexto, out float litros, out float kg, out mensaje)) return false;
+            bool habiaMaterial = !string.IsNullOrEmpty(actual.AporteId);
+            if (!Modificar(l => EditorLote.EditarVolteo(l, id, fecha, conRiego, litros, conMaterialSeco, kg, materialSeco, nota, Usuario, AhoraUtc),
+                           AlCambiarRegistros, out mensaje)) return false;
+            if (habiaMaterial || kg > 0f) AlCambiarAportes?.Invoke(LoteActual);
+            return true;
+        }
+
+        // Cantidades opcionales: vacío = no se midió (0). Si se escribió algo, debe ser un número válido.
+        static bool LeerCantidades(bool conRiego, string litrosTexto, bool conSeco, string kgTexto, out float litros, out float kg, out string error)
+        {
+            litros = 0f; kg = 0f; error = null;
+            if (conRiego && !string.IsNullOrWhiteSpace(litrosTexto))
+            {
+                if (!ValidadorAporte.IntentarLeerKg(litrosTexto, out litros, out _))
+                { error = "Escribe los litros de agua como número (por ejemplo 2,5) o deja el campo vacío."; return false; }
+            }
+            if (conSeco && !string.IsNullOrWhiteSpace(kgTexto))
+            {
+                if (!ValidadorAporte.IntentarLeerKg(kgTexto, out kg, out string e)) { error = "Material seco: " + e; return false; }
+            }
+            return true;
+        }
+
+        // Humedad estimada tras agregar agua y material seco a partir de la última medición (vista previa; null si no se puede)
+        public float? HumedadEstimadaVolteo(string litrosTexto, string kgTexto, MaterialEspecifico material, string idExcluir)
+        {
+            var l = LoteActual;
+            var regs = AnalisisCampo.Ordenados(l);
+            if (regs.Count == 0) return null;
+            var u = regs[regs.Count - 1];
+            float litros = 0f, kg = 0f;
+            if (!string.IsNullOrWhiteSpace(litrosTexto) && !ValidadorAporte.IntentarLeerKg(litrosTexto, out litros, out _)) return null;
+            if (!string.IsNullOrWhiteSpace(kgTexto) && !ValidadorAporte.IntentarLeerKg(kgTexto, out kg, out _)) return null;
+            if (litros <= 0f && kg <= 0f) return null;
+            return AnalisisCampo.HumedadTrasAgregar(u.PesoKg, u.Humedad, litros, kg, Materiales.De(material).HumedadTipica);
         }
 
         public bool EliminarVolteo(string id, out string mensaje)
         {
             if (!svc.Sesion.Puede(Permiso.EditarRegistros)) { mensaje = "Tu rol no permite eliminar volteos."; return false; }
-            return Modificar(l => EditorLote.EliminarVolteo(l, id, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
+            bool habiaMaterial = !string.IsNullOrEmpty(LoteActual?.Volteos?.Find(x => x != null && x.Id == id)?.AporteId);
+            if (!Modificar(l => EditorLote.EliminarVolteo(l, id, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje)) return false;
+            if (habiaMaterial) AlCambiarAportes?.Invoke(LoteActual);
+            return true;
         }
 
         // Aviso previo (antes de guardar) si ya hay un volteo muy cercano a la fecha escrita

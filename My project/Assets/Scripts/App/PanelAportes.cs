@@ -298,6 +298,15 @@ namespace Composta.App
             txt.verticalOverflow = VerticalWrapMode.Truncate;
             txt.resizeTextForBestFit = true; txt.resizeTextMinSize = 11; txt.resizeTextMaxSize = 16;
             if (!editable) return;
+            if (!string.IsNullOrEmpty(a.VolteoId))
+            {
+                // Material seco agregado al voltear: se corrige desde el volteo para que ambos registros coincidan
+                var aviso = UIFabrica.Texto(fila, "Vinculada", layoutCompacto ? new Vector2(0.02f, 0.05f) : new Vector2(0.67f, 0f),
+                                            layoutCompacto ? new Vector2(0.98f, 0.42f) : Vector2.one, 13, TextAnchor.MiddleCenter, Tema.TextoSecundario);
+                aviso.text = "Agregado al voltear:\ncorrígelo en «Registrar volteo»";
+                aviso.resizeTextForBestFit = true; aviso.resizeTextMinSize = 10; aviso.resizeTextMaxSize = 13;
+                return;
+            }
 
             var copia = a;
             var editar = UIFabrica.Boton(fila, "Editar", layoutCompacto ? new Vector2(0.02f, 0.07f) : new Vector2(0.67f, 0.15f),

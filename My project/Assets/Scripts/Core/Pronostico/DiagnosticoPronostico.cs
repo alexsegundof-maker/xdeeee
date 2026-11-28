@@ -62,10 +62,18 @@ namespace Composta.Core.Pronostico
             // ---- Valores "actuales": medición real > estado simulado > parámetros elegidos ----
             float peso, humedad;
             float? temp = null;
+            bool humedadEstimada = false;
             if (ultima != null)
             {
                 peso = ultima.PesoKg; humedad = ultima.Humedad; temp = ultima.Temperatura;
                 d.Origen = $"Según tu última medición ({formatearDia((float)(new DateTime(ultima.FechaUtc, DateTimeKind.Utc) - ahoraUtc).TotalDays)}).";
+                if (analisis.HumedadTrasVolteo.HasValue)
+                {
+                    // Se regó o se agregó material seco al voltear después de medir: la humedad actual es la estimada
+                    humedad = analisis.HumedadTrasVolteo.Value;
+                    peso += analisis.AguaTrasMedicionL + analisis.SecoTrasMedicionKg;
+                    humedadEstimada = true;
+                }
             }
             else if (p.Lecturas.Count > 0 && p.DiaSimuladoInicial > 0.01f)
             {
@@ -100,10 +108,10 @@ namespace Composta.Core.Pronostico
                           : "Justo en el rango ideal.";
             d.Estado.Add(new LineaEstado
             {
-                Nombre = "Humedad", Valor = Pct(humedad), Ideal = $"{limH.AvisoMin:F0}–{limH.AvisoMax:F0} %",
+                Nombre = "Humedad", Valor = Pct(humedad) + (humedadEstimada ? " (estimada)" : ""), Ideal = $"{limH.AvisoMin:F0}–{limH.AvisoMax:F0} %",
                 Nivel = humedad < limH.CriticoMin || humedad > limH.CriticoMax ? NivelEstado.Critico
                       : humedad < limH.AvisoMin || humedad > limH.AvisoMax ? NivelEstado.Aviso : NivelEstado.Ok,
-                Explicacion = hTexto
+                Explicacion = (humedadEstimada ? "Estimada con el agua y el material seco que agregaste al voltear. " : "") + hTexto
             });
 
             NivelEstado nivelT;
@@ -156,9 +164,12 @@ namespace Composta.Core.Pronostico
                 else if (sit.Estado == EstadoInforme.Atrasado) Accion(0, NivelEstado.Critico, "Registra hoy la medición semanal: " + sit.Texto().ToLowerInvariant() + ".");
             }
             if (humedad < limH.AvisoMin) Accion(1, humedad < limH.CriticoMin ? NivelEstado.Critico : NivelEstado.Aviso,
-                                                string.Format(C, "Riega hoy: la humedad está en {0:F0} % y el ideal es {1:F0}–{2:F0} %.", humedad, limH.AvisoMin, limH.AvisoMax));
+                                                string.Format(C, "Riega hoy: la humedad está en {0:F0} % y el ideal es {1:F0}–{2:F0} %. Agrega unos {3:0.#} L de agua al voltear.",
+                                                              humedad, limH.AvisoMin, limH.AvisoMax,
+                                                              AnalisisCampo.LitrosParaHumedad(peso, humedad, (limH.AvisoMin + limH.AvisoMax) / 2f)));
             else if (humedad > limH.AvisoMax) Accion(1, humedad > limH.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso,
-                                                     string.Format(C, "Agrega material seco y voltea hoy: la humedad está en {0:F0} %.", humedad));
+                                                     string.Format(C, "Agrega unos {1:0.#} kg de hojarasca seca y voltea hoy: la humedad está en {0:F0} %.", humedad,
+                                                                   AnalisisCampo.KgSecoParaHumedad(peso, humedad, (limH.AvisoMin + limH.AvisoMax) / 2f, MaterialEspecifico.Hojarasca)));
 
             if (balance != null && balance.TieneDatos && (nivelCn == NivelCN.ExcesoNitrogeno || nivelCn == NivelCN.ExcesoCarbono))
             {

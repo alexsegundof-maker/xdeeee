@@ -208,7 +208,15 @@ namespace Composta.Core.Lotes
             if (err != null) return ResultadoEdicion.Error(err);
             var a = l.Aportes.Find(x => x != null && x.Id == id);
             if (a == null) return ResultadoEdicion.Error("La aportación ya no existe.");
+            if (!string.IsNullOrEmpty(a.VolteoId)) return ResultadoEdicion.Error(MensajeVinculada);
+            return EditarAporteInterno(l, a, kg, material, humedadPct, nota, fechaUtc, usuario, ahoraUtc);
+        }
 
+        public const string MensajeVinculada = "Este material se agregó al voltear: corrígelo o elimínalo desde «Registrar volteo».";
+
+        static ResultadoEdicion EditarAporteInterno(Lote l, Aporte a, float kg, MaterialEspecifico material, float humedadPct, string nota,
+                                                    DateTime fechaUtc, string usuario, DateTime ahoraUtc)
+        {
             kg = Redondear(kg, 2);
             humedadPct = humedadPct > 0f ? Redondear(humedadPct, 1) : 0f;
             nota = ValidadorAporte.LimpiarNota(nota);
@@ -236,6 +244,7 @@ namespace Composta.Core.Lotes
             int i = l.Aportes.FindIndex(x => x != null && x.Id == id);
             if (i < 0) return ResultadoEdicion.Error("La aportación ya no existe.");
             var a = l.Aportes[i];
+            if (!string.IsNullOrEmpty(a.VolteoId)) return ResultadoEdicion.Error(MensajeVinculada);
             if (a.EsCargaInicial)
                 return ResultadoEdicion.Error("La carga inicial no se puede eliminar porque es la base del balance. Corrígela si el peso o el material están mal.");
             l.Aportes.RemoveAt(i);
@@ -248,38 +257,97 @@ namespace Composta.Core.Lotes
         static string HumedadTexto(float h) => h > 0f ? Num(h) + " %" : "típica";
 
         // ---------------- Volteos (Control Manual) ----------------
-        // Se permiten también en maduración (un volteo no agrega material). La duplicación se avisa en la UI.
+        // Se permiten también en maduración (sin material nuevo). La duplicación se avisa, no se bloquea.
+        // litros > 0: agua añadida al voltear (entra a la humedad estimada y a la pérdida de peso).
+        // kgSeco > 0: material seco añadido al voltear; se registra como aportación vinculada (entra al balance C:N,
+        // al peso de entrada, al rendimiento y a la fecha de madurez) y se corrige o elimina junto con el volteo.
+        public const float LitrosMax = 1000f;
+        public const string NotaAporteVolteo = "Agregado al voltear";
+
+        public static readonly MaterialEspecifico[] MaterialesSecos =
+            { MaterialEspecifico.Hojarasca, MaterialEspecifico.Paja, MaterialEspecifico.Aserrin, MaterialEspecifico.Carton, MaterialEspecifico.Papel };
+
+        public static bool EsMaterialSeco(MaterialEspecifico m) => Array.IndexOf(MaterialesSecos, m) >= 0;
+
         public static ResultadoEdicion AgregarVolteo(Lote l, DateTime fechaUtc, bool conRiego, bool conMaterialSeco, string nota,
                                                      string usuario, DateTime ahoraUtc)
+            => AgregarVolteo(l, fechaUtc, conRiego, 0f, conMaterialSeco, 0f, MaterialEspecifico.Hojarasca, nota, usuario, ahoraUtc);
+
+        public static ResultadoEdicion AgregarVolteo(Lote l, DateTime fechaUtc, bool conRiego, float litros, bool conMaterialSeco,
+                                                     float kgSeco, MaterialEspecifico materialSeco, string nota, string usuario, DateTime ahoraUtc)
         {
-            var err = ComprobarVolteo(l) ?? ErrorFechaVolteo(l, fechaUtc, ahoraUtc);
+            var err = ComprobarVolteo(l) ?? ErrorFechaVolteo(l, fechaUtc, ahoraUtc) ?? ErrorCantidades(l, conRiego, litros, conMaterialSeco, kgSeco, materialSeco);
             if (err != null) return ResultadoEdicion.Error(err);
             string aviso = AvisoVolteoCercano(l, fechaUtc, null);
             var v = new VolteoCampo
             {
                 Id = Guid.NewGuid().ToString("N"), FechaUtc = fechaUtc.Ticks, RegistradoUtc = ahoraUtc.Ticks,
-                ConRiego = conRiego, ConMaterialSeco = conMaterialSeco, Nota = ValidadorAporte.LimpiarNota(nota), Usuario = usuario
+                ConRiego = conRiego, LitrosAgua = conRiego ? Redondear(litros, 1) : 0f,
+                ConMaterialSeco = conMaterialSeco, Nota = ValidadorAporte.LimpiarNota(nota), Usuario = usuario
             };
+            if (conMaterialSeco && kgSeco > 0f)
+            {
+                var r = AgregarAporte(l, kgSeco, materialSeco, 0f, NotaAporteVolteo, fechaUtc, 0, usuario, ahoraUtc);
+                if (!r.Exito) return r;
+                Vincular(l, v, r.IdEntidad);
+            }
             l.Volteos.Add(v);
-            Anotar(l, AccionCambio.Creacion, EntidadCambio.Volteo, v.Id, $"Volteo del {Fecha(v.FechaUtc)}{Extras(v)}", usuario, ahoraUtc);
+            Anotar(l, AccionCambio.Creacion, EntidadCambio.Volteo, v.Id, $"Volteo del {Fecha(v.FechaUtc)}{Extras(v, l)}", usuario, ahoraUtc);
             return ResultadoEdicion.Ok(aviso == null ? "Volteo registrado." : "Volteo registrado. " + aviso, v.Id);
         }
 
         public static ResultadoEdicion EditarVolteo(Lote l, string id, DateTime fechaUtc, bool conRiego, bool conMaterialSeco, string nota,
                                                     string usuario, DateTime ahoraUtc)
         {
+            var v = l?.Volteos?.Find(x => x != null && x.Id == id);
+            var ap = v != null ? AporteDe(l, v) : null;
+            return EditarVolteo(l, id, fechaUtc, conRiego, conRiego ? v?.LitrosAgua ?? 0f : 0f, conMaterialSeco, conMaterialSeco ? ap?.Kg ?? 0f : 0f,
+                                ap != null ? Materiales.Resolver(ap) : MaterialEspecifico.Hojarasca, nota, usuario, ahoraUtc);
+        }
+
+        public static ResultadoEdicion EditarVolteo(Lote l, string id, DateTime fechaUtc, bool conRiego, float litros, bool conMaterialSeco,
+                                                    float kgSeco, MaterialEspecifico materialSeco, string nota, string usuario, DateTime ahoraUtc)
+        {
             var err = ComprobarVolteo(l) ?? ErrorFechaVolteo(l, fechaUtc, ahoraUtc);
             if (err != null) return ResultadoEdicion.Error(err);
             var v = l.Volteos.Find(x => x != null && x.Id == id);
             if (v == null) return ResultadoEdicion.Error("El volteo ya no existe.");
+            var ap = AporteDe(l, v);
             nota = ValidadorAporte.LimpiarNota(nota);
+            litros = conRiego ? Redondear(litros, 1) : 0f;
+            kgSeco = conMaterialSeco ? Redondear(kgSeco, 2) : 0f;
+            float kgAntes = ap?.Kg ?? 0f;
+            // En maduración no entra material nuevo, pero se puede conservar (o quitar) el que ya estaba
+            bool sinMaterialNuevo = ap != null && kgSeco == kgAntes && Materiales.Resolver(ap) == materialSeco;
+            err = ErrorCantidades(l, conRiego, litros, conMaterialSeco, sinMaterialNuevo ? 0f : kgSeco, materialSeco);
+            if (err != null) return ResultadoEdicion.Error(err);
+
             var cambios = new List<string>();
             if (v.FechaUtc / TimeSpan.TicksPerMinute != fechaUtc.Ticks / TimeSpan.TicksPerMinute) cambios.Add($"fecha {Fecha(v.FechaUtc)} → {Fecha(fechaUtc.Ticks)}");
             if (v.ConRiego != conRiego) cambios.Add(conRiego ? "marcó riego" : "quitó riego");
+            if (v.LitrosAgua != litros) cambios.Add($"agua {Num(v.LitrosAgua)} → {Num(litros)} L");
             if (v.ConMaterialSeco != conMaterialSeco) cambios.Add(conMaterialSeco ? "marcó material seco" : "quitó material seco");
+            if (kgAntes != kgSeco) cambios.Add($"material seco {Num(kgAntes)} → {Num(kgSeco)} kg");
+            if (ap != null && kgSeco > 0f && Materiales.Resolver(ap) != materialSeco)
+                cambios.Add($"material {Materiales.NombreDe(ap)} → {Materiales.De(materialSeco).Nombre}");
             if ((v.Nota ?? "") != nota) cambios.Add("nota");
             if (cambios.Count == 0) return ResultadoEdicion.Ok("No había cambios que guardar.", v.Id, true);
-            v.FechaUtc = fechaUtc.Ticks; v.ConRiego = conRiego; v.ConMaterialSeco = conMaterialSeco; v.Nota = nota;
+
+            // Aportación vinculada: se crea, corrige o elimina según lo nuevo
+            if (kgSeco > 0f && ap == null)
+            {
+                var r = AgregarAporte(l, kgSeco, materialSeco, 0f, NotaAporteVolteo, fechaUtc, 0, usuario, ahoraUtc);
+                if (!r.Exito) return r;
+                Vincular(l, v, r.IdEntidad);
+            }
+            else if (kgSeco > 0f)
+            {
+                var r = EditarAporteInterno(l, ap, kgSeco, materialSeco, 0f, ap.Nota, fechaUtc, usuario, ahoraUtc);
+                if (!r.Exito) return r;
+            }
+            else if (ap != null) QuitarAporteVinculado(l, v, ap, usuario, ahoraUtc);
+
+            v.FechaUtc = fechaUtc.Ticks; v.ConRiego = conRiego; v.LitrosAgua = litros; v.ConMaterialSeco = conMaterialSeco; v.Nota = nota;
             v.EditadoPor = usuario; v.EditadoUtc = ahoraUtc.Ticks;
             Anotar(l, AccionCambio.Edicion, EntidadCambio.Volteo, v.Id, "Cambió " + string.Join(", ", cambios), usuario, ahoraUtc);
             return ResultadoEdicion.Ok("Volteo actualizado.", v.Id);
@@ -292,10 +360,46 @@ namespace Composta.Core.Lotes
             int i = l.Volteos.FindIndex(x => x != null && x.Id == id);
             if (i < 0) return ResultadoEdicion.Error("El volteo ya no existe.");
             var v = l.Volteos[i];
+            string extras = Extras(v, l);
+            var ap = AporteDe(l, v);
+            if (ap != null) QuitarAporteVinculado(l, v, ap, usuario, ahoraUtc);
             l.Volteos.RemoveAt(i);
-            Anotar(l, AccionCambio.Eliminacion, EntidadCambio.Volteo, v.Id, $"Eliminó el volteo del {Fecha(v.FechaUtc)}{Extras(v)} (registrado por {v.Usuario})",
+            Anotar(l, AccionCambio.Eliminacion, EntidadCambio.Volteo, v.Id, $"Eliminó el volteo del {Fecha(v.FechaUtc)}{extras} (registrado por {v.Usuario})",
                    usuario, ahoraUtc);
-            return ResultadoEdicion.Ok("Volteo eliminado.", v.Id);
+            return ResultadoEdicion.Ok(ap != null ? "Volteo eliminado junto con el material seco que se agregó." : "Volteo eliminado.", v.Id);
+        }
+
+        // Aportación de material seco registrada con un volteo (null si no hay)
+        public static Aporte AporteDe(Lote l, VolteoCampo v)
+            => string.IsNullOrEmpty(v?.AporteId) || l?.Aportes == null ? null : l.Aportes.Find(a => a != null && a.Id == v.AporteId);
+
+        static void Vincular(Lote l, VolteoCampo v, string idAporte)
+        {
+            v.AporteId = idAporte;
+            l.Aportes.Find(a => a != null && a.Id == idAporte).VolteoId = v.Id;
+        }
+
+        static void QuitarAporteVinculado(Lote l, VolteoCampo v, Aporte ap, string usuario, DateTime ahoraUtc)
+        {
+            l.Aportes.Remove(ap);
+            v.AporteId = null;
+            Anotar(l, AccionCambio.Eliminacion, EntidadCambio.Aporte, ap.Id,
+                   $"Quitó {Num(ap.Kg)} kg de {Materiales.NombreDe(ap).ToLowerInvariant()} agregados al voltear el {Fecha(v.FechaUtc)}", usuario, ahoraUtc);
+        }
+
+        static string ErrorCantidades(Lote l, bool conRiego, float litros, bool conSeco, float kgSeco, MaterialEspecifico material)
+        {
+            if (float.IsNaN(litros) || float.IsInfinity(litros) || litros < 0f) return "Los litros de agua deben ser un número positivo.";
+            if (!conRiego && litros > 0f) return "Marca «También regué» para registrar litros de agua.";
+            if (litros > LitrosMax) return $"El máximo por volteo es {LitrosMax.ToString("0", C)} L de agua.";
+            if (float.IsNaN(kgSeco) || float.IsInfinity(kgSeco) || kgSeco < 0f) return "Los kilos de material seco deben ser un número positivo.";
+            if (!conSeco && kgSeco > 0f) return "Marca «También agregué material seco» para registrar kilos.";
+            if (kgSeco > 0f && kgSeco < ValidadorAporte.KgMin) return $"El mínimo de material seco es {ValidadorAporte.KgMin.ToString(C)} kg.";
+            if (kgSeco > ValidadorAporte.KgMax) return $"El máximo de material seco es {ValidadorAporte.KgMax.ToString("0", C)} kg.";
+            if (kgSeco > 0f && !EsMaterialSeco(material)) return "Elige un material seco: hojarasca, paja, aserrín, cartón o papel.";
+            if (kgSeco > 0f && l.BloqueadoMaduracion)
+                return "El lote está en maduración y ya no admite material nuevo. Registra el volteo sin kilos o quita el bloqueo en «Lote».";
+            return null;
         }
 
         static string ComprobarVolteo(Lote l)
@@ -331,8 +435,16 @@ namespace Composta.Core.Lotes
             return null;
         }
 
-        static string Extras(VolteoCampo v)
-            => (v.ConRiego ? " con riego" : "") + (v.ConMaterialSeco ? (v.ConRiego ? " y material seco" : " con material seco") : "");
+        static string Extras(VolteoCampo v, Lote l) => DescribirExtras(v, AporteDe(l, v));
+
+        // " con 3 L de agua y 5 kg de hojarasca seca" / " con riego" / ""
+        public static string DescribirExtras(VolteoCampo v, Aporte ap)
+        {
+            var partes = new List<string>();
+            if (v.ConRiego) partes.Add(v.LitrosAgua > 0f ? Num(v.LitrosAgua) + " L de agua" : "riego");
+            if (v.ConMaterialSeco) partes.Add(ap != null ? $"{Num(ap.Kg)} kg de {Materiales.NombreDe(ap).ToLowerInvariant()}" : "material seco");
+            return partes.Count == 0 ? "" : " con " + string.Join(" y ", partes);
+        }
 
         // Volteos ordenados por fecha (los nulos se omiten)
         public static List<VolteoCampo> VolteosOrdenados(Lote l)
@@ -477,14 +589,14 @@ namespace Composta.Core.Lotes
                 Volteos = new List<VolteoCampo>()
             };
             if (l.Volteos != null) foreach (var x in l.Volteos) if (x != null)
-                c.Volteos.Add(new VolteoCampo { Id = x.Id, FechaUtc = x.FechaUtc, RegistradoUtc = x.RegistradoUtc, ConRiego = x.ConRiego,
-                                                ConMaterialSeco = x.ConMaterialSeco, Nota = x.Nota, Usuario = x.Usuario,
+                c.Volteos.Add(new VolteoCampo { Id = x.Id, FechaUtc = x.FechaUtc, RegistradoUtc = x.RegistradoUtc, ConRiego = x.ConRiego, LitrosAgua = x.LitrosAgua,
+                                                ConMaterialSeco = x.ConMaterialSeco, AporteId = x.AporteId, Nota = x.Nota, Usuario = x.Usuario,
                                                 EditadoPor = x.EditadoPor, EditadoUtc = x.EditadoUtc });
             if (l.Comandos != null) foreach (var x in l.Comandos) if (x != null)
                 c.Comandos.Add(new Comando { Tick = x.Tick, Tipo = x.Tipo, Valor = x.Valor, Usuario = x.Usuario, FechaUtc = x.FechaUtc, Ref = x.Ref });
             if (l.Aportes != null) foreach (var x in l.Aportes) if (x != null)
                 c.Aportes.Add(new Aporte { Id = x.Id, FechaUtc = x.FechaUtc, Tick = x.Tick, Kg = x.Kg, Material = x.Material, Nota = x.Nota,
-                                           Especifico = x.Especifico, HumedadPct = x.HumedadPct, EsCargaInicial = x.EsCargaInicial,
+                                           Especifico = x.Especifico, HumedadPct = x.HumedadPct, EsCargaInicial = x.EsCargaInicial, VolteoId = x.VolteoId,
                                            Usuario = x.Usuario, EditadoPor = x.EditadoPor, EditadoUtc = x.EditadoUtc });
             if (l.Informes != null) foreach (var x in l.Informes) if (x != null)
                 c.Informes.Add(new InformeCampo { Id = x.Id, FechaUtc = x.FechaUtc, Tick = x.Tick, Temperatura = x.Temperatura, Humedad = x.Humedad,

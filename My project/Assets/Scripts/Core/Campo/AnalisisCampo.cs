@@ -33,6 +33,8 @@ namespace Composta.Core.Campo
         public int Volteos;                                        // volteos registrados
         public VolteoCampo UltimoVolteo;                           // el más reciente (null si no hay)
         public float? DiasSinVoltear;                              // desde el último volteo o, sin volteos, desde el inicio
+        public float? HumedadTrasVolteo;                           // estimada con el agua / material seco agregados al voltear después de medir
+        public float AguaTrasMedicionL, SecoTrasMedicionKg;        // lo agregado al voltear después de la última medición
     }
 
     // Interpreta los registros de campo con reglas de compostaje conocidas.
@@ -103,14 +105,54 @@ namespace Composta.Core.Campo
             return e;
         }
 
-        // kg aportados (sin la carga inicial) con fecha en (desde, hasta]
+        // kg que entraron (aportaciones sin la carga inicial + agua de los volteos, 1 L = 1 kg) con fecha en (desde, hasta]
         public static float AportadoEntre(Lote l, long desde, long hasta)
         {
             float kg = 0f;
             if (l?.Aportes != null)
                 foreach (var a in l.Aportes)
                     if (a != null && !a.EsCargaInicial && a.FechaUtc > desde && a.FechaUtc <= hasta) kg += a.Kg;
-            return kg;
+            return kg + AguaEntre(l, desde, hasta);
+        }
+
+        // Litros de agua agregados al voltear con fecha en (desde, hasta]
+        public static float AguaEntre(Lote l, long desde, long hasta)
+        {
+            float litros = 0f;
+            if (l?.Volteos != null)
+                foreach (var v in l.Volteos)
+                    if (v != null && v.ConRiego && v.LitrosAgua > 0f && v.FechaUtc > desde && v.FechaUtc <= hasta) litros += v.LitrosAgua;
+            return litros;
+        }
+
+        // Humedad (%) de una pila de pesoKg al humedadPct tras agregar agua y material (kg con su humedad)
+        //   h' = (P·h + 100·L + k·hm) / (P + L + k)
+        public static float HumedadTrasAgregar(float pesoKg, float humedadPct, float litros, float kgMaterial = 0f, float humedadMaterialPct = 0f)
+        {
+            double masa = pesoKg + litros + kgMaterial;
+            if (masa <= 0) return humedadPct;
+            return (float)((pesoKg * humedadPct + 100.0 * litros + kgMaterial * humedadMaterialPct) / masa);
+        }
+
+        // Litros que llevan la humedad al objetivo:  (P·h + 100·L) / (P + L) = o  →  L = P·(o − h) / (100 − o)
+        public static float LitrosParaHumedad(float pesoKg, float humedadPct, float objetivoPct)
+        {
+            if (pesoKg <= 0f || objetivoPct >= 100f || humedadPct >= objetivoPct) return 0f;
+            return (float)Math.Ceiling(pesoKg * (objetivoPct - humedadPct) / (100f - objetivoPct) * 10f) / 10f;
+        }
+
+        // kg de un material seco que bajan la humedad al objetivo:  (P·h + k·hm) / (P + k) = o  →  k = P·(h − o) / (o − hm)
+        public static float KgSecoParaHumedad(float pesoKg, float humedadPct, float objetivoPct, MaterialEspecifico material)
+        {
+            float hm = Materiales.De(material).HumedadTipica;
+            if (pesoKg <= 0f || humedadPct <= objetivoPct || hm >= objetivoPct) return 0f;
+            return (float)Math.Ceiling(pesoKg * (humedadPct - objetivoPct) / (objetivoPct - hm) * 10f) / 10f;
+        }
+
+        public static float HumedadObjetivo(PerfilComposta p)
+        {
+            var lh = p.LimitesDe(Magnitud.Humedad);
+            return (lh.AvisoMin + lh.AvisoMax) / 2f;
         }
 
         static void EvaluarNiveles(EstadoCampo e, PerfilComposta p)
@@ -184,29 +226,7 @@ namespace Composta.Core.Campo
             var lt = p.LimitesDe(Magnitud.Temperatura);
             void Add(NivelEstado n, string titulo, string detalle) => e.Recomendaciones.Add(new Recomendacion { Nivel = n, Titulo = titulo, Detalle = detalle });
 
-            // Riego o material seco registrados con un volteo DESPUÉS de la última medición: ya se atendió
-            VolteoCampo riegoPosterior = null, secoPosterior = null;
-            foreach (var v in EditorLote.VolteosOrdenados(lote))
-                if (v.FechaUtc > u.FechaUtc) { if (v.ConRiego) riegoPosterior = v; if (v.ConMaterialSeco) secoPosterior = v; }
-
-            if (u.Humedad < lh.AvisoMin)
-            {
-                if (riegoPosterior != null)
-                    Add(NivelEstado.Ok, "Ya regaste después de la última medición",
-                        string.Format(C, "La humedad medida era {0:F0} %. Registra una medición para confirmar que volvió a {1:F0}–{2:F0} %.", u.Humedad, lh.AvisoMin, lh.AvisoMax));
-                else
-                    Add(u.Humedad < lh.CriticoMin ? NivelEstado.Critico : NivelEstado.Aviso, "Regar",
-                        string.Format(C, "Humedad {0:F0} % (ideal {1:F0}–{2:F0} %). Sin agua los microbios se detienen.", u.Humedad, lh.AvisoMin, lh.AvisoMax));
-            }
-            else if (u.Humedad > lh.AvisoMax)
-            {
-                if (secoPosterior != null)
-                    Add(NivelEstado.Ok, "Ya agregaste material seco después de la última medición",
-                        string.Format(C, "La humedad medida era {0:F0} %. Registra una medición para confirmar que bajó.", u.Humedad));
-                else
-                    Add(u.Humedad > lh.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Voltear y agregar material seco",
-                        string.Format(C, "Humedad {0:F0} %: falta oxígeno y aparecen malos olores. Agrega hojas secas o cartón.", u.Humedad));
-            }
+            RecomendarHumedad(e, p, lote, Add);
 
             if (u.Temperatura > lt.AvisoMax)
                 Add(u.Temperatura > lt.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Voltear para bajar la temperatura",
@@ -255,6 +275,78 @@ namespace Composta.Core.Campo
         public const float DiasMaximosSinVoltear = 7f;
 
         // Fase activa (caliente o calentándose): voltear cada 3–7 días. En maduración ya no hace falta.
+        // Humedad: la medida o, si después de medir se regó o se agregó material seco al voltear, la estimada con esas cantidades
+        static void RecomendarHumedad(EstadoCampo e, PerfilComposta p, Lote lote, Action<NivelEstado, string, string> Add)
+        {
+            var u = e.Ultimo;
+            var lh = p.LimitesDe(Magnitud.Humedad);
+            float objetivo = HumedadObjetivo(p);
+
+            bool riegoPosterior = false, secoPosterior = false;
+            var hechas = new List<string>();
+            float litros = 0f, kgSeco = 0f, aguaSeco = 0f;
+            foreach (var v in EditorLote.VolteosOrdenados(lote))
+            {
+                if (v.FechaUtc <= u.FechaUtc) continue;
+                riegoPosterior |= v.ConRiego; secoPosterior |= v.ConMaterialSeco;
+                if (v.ConRiego && v.LitrosAgua > 0f) litros += v.LitrosAgua;
+                var ap = EditorLote.AporteDe(lote, v);
+                if (v.ConMaterialSeco && ap != null) { kgSeco += ap.Kg; aguaSeco += ap.Kg * Materiales.HumedadDe(ap); }
+            }
+            if (litros > 0f) hechas.Add(litros.ToString("0.#", C) + " L de agua");
+            if (kgSeco > 0f) hechas.Add(kgSeco.ToString("0.#", C) + " kg de material seco");
+            e.AguaTrasMedicionL = litros; e.SecoTrasMedicionKg = kgSeco;
+
+            // Con cantidades: se estima la humedad actual y se dice si quedó bien, faltó o se pasó
+            if (hechas.Count > 0 && u.PesoKg > 0f)
+            {
+                // Lo más completo es el balance (incluye también otras aportaciones posteriores a la medición)
+                float h = e.Balance != null && e.Balance.HumedadActualPct.HasValue ? e.Balance.HumedadActualPct.Value
+                        : HumedadTrasAgregar(u.PesoKg, u.Humedad, litros, kgSeco, kgSeco > 0f ? aguaSeco / kgSeco : 0f);
+                float masa = u.PesoKg + AportadoEntre(lote, u.FechaUtc, long.MaxValue);
+                e.HumedadTrasVolteo = h;
+                string que = string.Join(" y ", hechas);
+                string base_ = string.Format(C, "Con {0} la humedad estimada pasó de {1:F0} % a ≈{2:F0} % (ideal {3:F0}–{4:F0} %).",
+                                             que, u.Humedad, h, lh.AvisoMin, lh.AvisoMax);
+                if (h < lh.AvisoMin)
+                    Add(h < lh.CriticoMin ? NivelEstado.Critico : NivelEstado.Aviso, "Todavía falta agua",
+                        base_ + string.Format(C, " Agrega unos {0:0.#} L más al voltear para llegar a ≈{1:F0} %.", LitrosParaHumedad(masa, h, objetivo), objetivo));
+                else if (h > lh.AvisoMax)
+                    Add(h > lh.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Quedó demasiado húmeda",
+                        base_ + string.Format(C, " Agrega unos {0:0.#} kg de hojarasca seca y voltea para bajarla a ≈{1:F0} %.",
+                                              KgSecoParaHumedad(masa, h, objetivo, MaterialEspecifico.Hojarasca), objetivo));
+                else
+                    Add(NivelEstado.Ok, "Humedad corregida al voltear", base_ + " Confírmalo con la próxima medición.");
+                return;
+            }
+
+            if (u.Humedad < lh.AvisoMin)
+            {
+                if (riegoPosterior)
+                    Add(NivelEstado.Ok, "Ya regaste después de la última medición",
+                        string.Format(C, "La humedad medida era {0:F0} %. Registra una medición para confirmar que volvió a {1:F0}–{2:F0} %. " +
+                                         "Si anotas los litros al voltear, la app estima la humedad sin esperar a medir.", u.Humedad, lh.AvisoMin, lh.AvisoMax));
+                else
+                    Add(u.Humedad < lh.CriticoMin ? NivelEstado.Critico : NivelEstado.Aviso, "Regar",
+                        string.Format(C, "Humedad {0:F0} % (ideal {1:F0}–{2:F0} %). Sin agua los microbios se detienen.", u.Humedad, lh.AvisoMin, lh.AvisoMax) +
+                        (u.PesoKg > 0f ? string.Format(C, " Agrega unos {0:0.#} L de agua al voltear para llegar a ≈{1:F0} %.",
+                                                       LitrosParaHumedad(u.PesoKg, u.Humedad, objetivo), objetivo) : ""));
+            }
+            else if (u.Humedad > lh.AvisoMax)
+            {
+                if (secoPosterior)
+                    Add(NivelEstado.Ok, "Ya agregaste material seco después de la última medición",
+                        string.Format(C, "La humedad medida era {0:F0} %. Registra una medición para confirmar que bajó. " +
+                                         "Si anotas los kilos al voltear, la app estima la humedad sin esperar a medir.", u.Humedad));
+                else
+                    Add(u.Humedad > lh.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Voltear y agregar material seco",
+                        string.Format(C, "Humedad {0:F0} %: falta oxígeno y aparecen malos olores.", u.Humedad) +
+                        (u.PesoKg > 0f ? string.Format(C, " Agrega unos {0:0.#} kg de hojarasca seca (o cartón) al voltear para bajarla a ≈{1:F0} %.",
+                                                       KgSecoParaHumedad(u.PesoKg, u.Humedad, objetivo, MaterialEspecifico.Hojarasca), objetivo)
+                                       : " Agrega hojas secas o cartón."));
+            }
+        }
+
         static void RecomendarVolteo(EstadoCampo e, PerfilComposta p, Lote lote)
         {
             if (!e.DiasSinVoltear.HasValue || lote.BloqueadoMaduracion || p.Tipo == TipoComposta.Vermicomposta) return;
@@ -302,7 +394,8 @@ namespace Composta.Core.Campo
             }
 
             // Humedad de lo que entró después de la última medición
-            if (b.HumedadActualPct.HasValue && b.UltimaAportacion != null && e.Ultimo != null && b.UltimaAportacion.FechaUtc > e.Ultimo.FechaUtc)
+            if (b.HumedadActualPct.HasValue && b.UltimaAportacion != null && e.Ultimo != null && b.UltimaAportacion.FechaUtc > e.Ultimo.FechaUtc &&
+                !e.HumedadTrasVolteo.HasValue)       // si se corrigió al voltear, ya lo explica la recomendación de humedad
             {
                 var lh = p.LimitesDe(Magnitud.Humedad);
                 float h = b.HumedadActualPct.Value;

@@ -91,16 +91,22 @@ namespace Composta.Core.Lotes
         // Volteos registrados a mano (Control Manual)
         public static string Volteos(Lote l)
         {
-            var sb = new StringBuilder("fecha_utc,con_riego,con_material_seco,usuario,nota,registrado_utc,editado_por,editado_utc\n");
+            var sb = new StringBuilder("fecha_utc,con_riego,litros_agua,con_material_seco,material_seco_kg,material_seco,usuario,nota,registrado_utc,editado_por,editado_utc\n");
             foreach (var v in EditorLote.VolteosOrdenados(l))
+            {
+                var ap = EditorLote.AporteDe(l, v);
                 sb.Append(Fecha(v.FechaUtc)).Append(',')
                   .Append(v.ConRiego ? "sí" : "no").Append(',')
+                  .Append(v.LitrosAgua > 0f ? v.LitrosAgua.ToString("0.##", CultureInfo.InvariantCulture) : "").Append(',')
                   .Append(v.ConMaterialSeco ? "sí" : "no").Append(',')
+                  .Append(ap != null ? ap.Kg.ToString("0.##", CultureInfo.InvariantCulture) : "").Append(',')
+                  .Append(ap != null ? Campo(Materiales.NombreDe(ap)) : "").Append(',')
                   .Append(Campo(v.Usuario)).Append(',')
                   .Append(Campo(v.Nota)).Append(',')
                   .Append(Fecha(v.RegistradoUtc)).Append(',')
                   .Append(Campo(v.EditadoPor)).Append(',')
                   .Append(Fecha(v.EditadoUtc)).Append('\n');
+            }
             return sb.ToString();
         }
 

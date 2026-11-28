@@ -251,7 +251,7 @@ hereda el estilo; cambiar la identidad visual es editar `Tema.cs`.
 Botón **«Registrar volteo»** en la franja superior del tablero manual (`PanelVolteo`, canvas 39). El formulario pide:
 
 - **Fecha y hora** (opcional; vacía = ahora). Se rechazan fechas futuras y anteriores al inicio del lote.
-- **«También regué»** y **«También agregué material seco»**: casillas que cambian las recomendaciones.
+- **«También regué»** con **litros** (opcional) y **«También agregué material seco»** con **kilos** y **material** (hojarasca, paja, aserrín, cartón o papel; se cambia tocando el botón). Mientras escribes, el formulario muestra la **humedad estimada** después del volteo, a partir de la última medición, o cuántos litros o kilos harían falta para llegar al punto medio del rango ideal.
 - **Nota** opcional.
 
 Debajo están todos los volteos, del más reciente al más antiguo, con los días transcurridos desde el anterior. Cada uno tiene **Editar** y **Eliminar**, y los cambios quedan en la auditoría (`EntidadCambio.Volteo`). Si ya hay otro volteo a menos de 12 h, aparece un aviso de posible duplicado, pero no se bloquea el registro.
@@ -270,3 +270,17 @@ Lo que cambia con los volteos registrados:
 | Historial de compostas | Los volteos aparecen en la línea de tiempo. |
 | Exportación | Hoja **Volteos** (fecha, días desde el anterior, riego, material seco, quién lo registró, nota, corrección), también en el consolidado con columnas Lote y Compostera. `volteos.csv`, y en el Resumen las filas «Volteos registrados» y «Último volteo». |
 | DEMO | Los lotes de demostración incluyen un volteo al día siguiente de cada medición de 40 °C o más. |
+
+### Cantidades al voltear
+
+| Dato | Cálculo | Dónde influye |
+|---|---|---|
+| Litros de agua | h' = (P·h + 100·L) / (P + L), con P = peso medido y h = humedad medida | Humedad estimada (`BalanceMezcla.HumedadActualPct`, `EstadoCampo.HumedadTrasVolteo`); punto de partida del pronóstico; pérdida de peso entre mediciones (1 L = 1 kg, para que el agua no parezca que la pila «ganó peso»). |
+| Kilos de material seco | Se registran como **aportación vinculada** (`Aporte.VolteoId` ↔ `VolteoCampo.AporteId`, nota «Agregado al voltear») | Balance C:N, peso de entrada, rendimiento de la cosecha, fecha de madurez y humedad estimada (con la humedad típica del material). |
+| Sugerencias | L = P·(o − h)/(100 − o);  k = P·(h − o)/(o − hm), con o = punto medio del rango ideal y hm = humedad del material | «Regar» y «Voltear y agregar material seco» dicen cuántos litros o kilos usar; «Riega hoy» en Predicción también. |
+
+- Si hay cantidades registradas después de la última medición, la recomendación de humedad usa la **estimada**: «Humedad corregida al voltear» (OK), «Todavía falta agua» (con los litros que faltan) o «Quedó demasiado húmeda» (con los kilos de hojarasca para corregirla). En Predicción la humedad aparece como «(estimada)».
+- La aportación vinculada **no se puede editar ni eliminar desde Aportes**; se corrige o se quita desde el volteo, y eliminar el volteo también la elimina. Todo queda en la auditoría.
+- En maduración no se acepta material nuevo (sí el agua). Al corregir un volteo, se puede conservar o quitar el material que ya tenía.
+- `ReproductorLote.Sanear` suelta los vínculos rotos (si falta el volteo o la aportación, el otro queda independiente) y pone en 0 los litros inválidos.
+- Exportación: columnas «Agua (L)», «Material seco (kg)» y «Material» en la hoja Volteos; `litros_agua`, `material_seco_kg` y `material_seco` en `volteos.csv`.

@@ -32,6 +32,14 @@ namespace Composta.Core.Lotes
             if (l.Cambios == null) l.Cambios = new List<CambioLote>();
             if (l.Volteos == null) l.Volteos = new List<VolteoCampo>();
             l.Volteos.RemoveAll(v => v == null || v.FechaUtc <= 0);
+            // Vínculo volteo ↔ material seco: si falta uno de los dos lados, se suelta (el dato no se pierde)
+            foreach (var v in l.Volteos)
+            {
+                if (float.IsNaN(v.LitrosAgua) || float.IsInfinity(v.LitrosAgua) || v.LitrosAgua < 0f) { v.LitrosAgua = 0f; avisos.Add("litros de agua inválidos en un volteo"); }
+                if (!string.IsNullOrEmpty(v.AporteId) && !l.Aportes.Exists(a => a != null && a.Id == v.AporteId && a.VolteoId == v.Id)) v.AporteId = null;
+            }
+            foreach (var a in l.Aportes)
+                if (a != null && !string.IsNullOrEmpty(a.VolteoId) && !l.Volteos.Exists(v => v.Id == a.VolteoId && v.AporteId == a.Id)) a.VolteoId = null;
             l.Cambios.RemoveAll(c => c == null);
             if (!Enum.IsDefined(typeof(TipoComposta), l.Tipo)) { l.Tipo = TipoComposta.PilaAbierta; avisos.Add("tipo de composta desconocido"); }
 

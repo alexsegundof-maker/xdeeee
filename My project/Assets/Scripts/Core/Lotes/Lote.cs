@@ -37,6 +37,7 @@ namespace Composta.Core.Lotes
         public MaterialEspecifico Especifico;   // SinEspecificar en aportes anteriores a la v1.1.2
         public float HumedadPct;                // 0 = usar la humedad típica del material
         public bool EsCargaInicial;             // lo que se puso al crear el lote
+        public string VolteoId;                 // material seco agregado al voltear: se corrige o elimina desde el volteo
         public string Nota;
         public string Usuario;
         public string EditadoPor;     // última edición (vacío si nunca se editó)
@@ -66,7 +67,9 @@ namespace Composta.Core.Lotes
         public long FechaUtc;          // cuándo se volteó
         public long RegistradoUtc;     // cuándo se capturó en la app
         public bool ConRiego;          // se regó al voltear
+        public float LitrosAgua;       // agua añadida (0 = no se midió)
         public bool ConMaterialSeco;   // se agregó material seco al voltear
+        public string AporteId;        // aportación con los kg de material seco (vacío si no se pesó)
         public string Nota;
         public string Usuario;
         public string EditadoPor;
