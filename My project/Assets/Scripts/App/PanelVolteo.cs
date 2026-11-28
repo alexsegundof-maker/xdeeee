@@ -99,17 +99,9 @@ namespace Composta.App
             fondoRiego.color = v ? Tema.ConAlfa(Tema.Exito, 0.30f) : Tema.SuperficieAlta;
             txtRiego.text = (v ? "✔  " : "○  ") + "También regué";
             txtRiego.color = v ? Tema.TextoPrimario : Tema.TextoSecundario;
-            Habilitar(campoLitros, v);
+            campoLitros.gameObject.SetActive(v);           // la cantidad solo aparece cuando marcas la casilla
             if (!v) campoLitros.text = "";
             Avisar();
-        }
-
-        static void Habilitar(Selectable s, bool activo)
-        {
-            s.interactable = activo;
-            var cg = s.GetComponent<CanvasGroup>();
-            if (cg == null) cg = s.gameObject.AddComponent<CanvasGroup>();
-            cg.alpha = activo ? 1f : 0.35f;
         }
 
         MaterialEspecifico MaterialSeco => EditorLote.MaterialesSecos[indiceMaterial];
@@ -130,10 +122,12 @@ namespace Composta.App
             fondoSeco.color = v ? Tema.ConAlfa(Tema.Exito, 0.30f) : Tema.SuperficieAlta;
             txtSeco.text = (v ? "✔  " : "○  ") + "También agregué material seco";
             txtSeco.color = v ? Tema.TextoPrimario : Tema.TextoSecundario;
-            bool admiteMaterial = v && gestor?.LoteActual != null && !gestor.LoteActual.BloqueadoMaduracion;
-            Habilitar(campoKg, admiteMaterial);
-            Habilitar(btnMaterial, admiteMaterial);
-            if (!admiteMaterial && (idEditando == null || !v)) campoKg.text = "";
+            // En maduración no entra material nuevo: solo se muestran los kilos si el volteo que corriges ya los tenía
+            bool yaTenia = idEditando != null && !string.IsNullOrEmpty(gestor?.LoteActual?.Volteos?.Find(x => x != null && x.Id == idEditando)?.AporteId);
+            bool admiteMaterial = v && gestor?.LoteActual != null && (!gestor.LoteActual.BloqueadoMaduracion || yaTenia);
+            campoKg.gameObject.SetActive(admiteMaterial);
+            btnMaterial.gameObject.SetActive(admiteMaterial);
+            if (!admiteMaterial) campoKg.text = "";
             Avisar();
         }
 
@@ -163,7 +157,6 @@ namespace Composta.App
             MarcarRiego(v.ConRiego); MarcarSeco(v.ConMaterialSeco);
             campoLitros.text = v.LitrosAgua > 0f ? v.LitrosAgua.ToString("0.##", C) : "";
             campoKg.text = ap != null ? ap.Kg.ToString("0.##", C) : "";
-            if (ap != null) { Habilitar(campoKg, true); Habilitar(btnMaterial, true); }     // en maduración se puede conservar o quitar
             txtModo.text = "<b>Corregir volteo</b> del " + ValidadorFechaMedicion.Formatear(v.FechaUtc, gestor.Zona);
             UIFabrica.Etiqueta(btnGuardar).text = "Guardar cambios";
             btnCancelarEdicion.gameObject.SetActive(true);
@@ -209,6 +202,11 @@ namespace Composta.App
             var perfil = PerfilComposta.Crear(l.Tipo, u.PesoKg, true);
             var lh = perfil.LimitesDe(Magnitud.Humedad);
             float objetivo = Composta.Core.Campo.AnalisisCampo.HumedadObjetivo(perfil);
+            if (conSeco && !campoKg.gameObject.activeSelf)
+            {
+                txtVistaPrevia.text = "El lote está en maduración: puedes registrar el volteo y el agua, pero ya no material nuevo.";
+                return;
+            }
             var h = gestor.HumedadEstimadaVolteo(conRiego ? campoLitros.text : "", conSeco ? campoKg.text : "", MaterialSeco, idEditando);
             string ideal = string.Format(C, "ideal {0:F0}–{1:F0} %", lh.AvisoMin, lh.AvisoMax);
             if (!h.HasValue)
@@ -370,26 +368,24 @@ namespace Composta.App
             // Riego: casilla + litros
             var bRiego = UIFabrica.Boton(form, "", new Vector2(0.03f, 0.53f), new Vector2(0.48f, 0.63f), 15, Tema.SuperficieAlta, () => MarcarRiego(!conRiego));
             fondoRiego = bRiego.GetComponent<Image>(); txtRiego = UIFabrica.Etiqueta(bRiego);
-            var lblLitros = UIFabrica.Texto(form, "LblLitros", new Vector2(0.03f, 0.415f), new Vector2(0.17f, 0.51f), 15, TextAnchor.MiddleLeft, Tema.TextoSecundario);
-            lblLitros.text = "Litros";
-            campoLitros = UIFabrica.Campo(form, "Litros", new Vector2(0.17f, 0.415f), new Vector2(0.48f, 0.51f), "Ej.: 2,5 (opcional)", false, 8, 17);
+            campoLitros = UIFabrica.Campo(form, "Litros", new Vector2(0.03f, 0.415f), new Vector2(0.48f, 0.51f), "Litros de agua (opcional), ej.: 2,5", false, 8, 17);
             campoLitros.contentType = InputField.ContentType.DecimalNumber;
             campoLitros.onValueChanged.AddListener(_ => Avisar());
 
             // Material seco: casilla + kg + tipo (toca para cambiar)
             var bSeco = UIFabrica.Boton(form, "", new Vector2(0.52f, 0.53f), new Vector2(0.97f, 0.63f), 15, Tema.SuperficieAlta, () => MarcarSeco(!conSeco));
             fondoSeco = bSeco.GetComponent<Image>(); txtSeco = UIFabrica.Etiqueta(bSeco);
-            campoKg = UIFabrica.Campo(form, "Kg", new Vector2(0.52f, 0.415f), new Vector2(0.69f, 0.51f), "kg", false, 8, 17);
+            campoKg = UIFabrica.Campo(form, "Kg", new Vector2(0.52f, 0.415f), new Vector2(0.69f, 0.51f), "Kilos", false, 8, 17);
             campoKg.contentType = InputField.ContentType.DecimalNumber;
             campoKg.onValueChanged.AddListener(_ => Avisar());
             btnMaterial = UIFabrica.Boton(form, "", new Vector2(0.705f, 0.415f), new Vector2(0.97f, 0.51f), 15, Tema.BotonNeutro, CambiarMaterial);
             foreach (var t in new[] { txtRiego, txtSeco, UIFabrica.Etiqueta(btnMaterial) })
             { t.resizeTextForBestFit = true; t.resizeTextMinSize = 10; t.resizeTextMaxSize = 15; }
-            var lblCant = UIFabrica.Texto(form, "LblCantidades", new Vector2(0.03f, 0.63f), new Vector2(0.60f, 0.67f), 12, TextAnchor.LowerLeft, Tema.TextoTenue);
-            lblCant.text = "¿Qué más hiciste al voltear?";
-            UIFabrica.IconoJuntoATexto(lblCant, "Anota los litros de agua y los kilos de material seco: la app estima la humedad sin esperar a la próxima medición. " +
+            // Ayuda en la esquina superior derecha del formulario (posición fija: no tapa ningún texto)
+            UIFabrica.IconoInfo(form, "Anota los litros de agua y los kilos de material seco: la app estima la humedad sin esperar a la próxima medición. " +
                                                 "El material seco se suma como aportación (cambia el balance C:N, el peso de entrada y la fecha de madurez). " +
-                                                "Toca el nombre del material para cambiarlo. Si no los mediste, deja los campos vacíos.");
+                                                "Toca el nombre del material para cambiarlo. Si no los mediste, deja los campos vacíos.",
+                                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12f, -10f));
 
             txtVistaPrevia = UIFabrica.Texto(form, "VistaPrevia", new Vector2(0.03f, 0.27f), new Vector2(0.97f, 0.40f), 14, TextAnchor.MiddleLeft, Tema.TextoPrimario);
             txtVistaPrevia.resizeTextForBestFit = true; txtVistaPrevia.resizeTextMinSize = 10; txtVistaPrevia.resizeTextMaxSize = 14;
