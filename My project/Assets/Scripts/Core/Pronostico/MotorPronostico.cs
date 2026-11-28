@@ -176,7 +176,8 @@ namespace Composta.Core.Pronostico
             Comandos = new List<Comando>(l.Comandos ?? new List<Comando>()),
             Aportes = new List<Aporte>(l.Aportes ?? new List<Aporte>()),
             Informes = new List<Campo.InformeCampo>(l.Informes ?? new List<Campo.InformeCampo>()),
-            Cambios = new List<CambioLote>(l.Cambios ?? new List<CambioLote>())
+            Cambios = new List<CambioLote>(l.Cambios ?? new List<CambioLote>()),
+            Volteos = new List<VolteoCampo>(l.Volteos ?? new List<VolteoCampo>())
         };
     }
 }

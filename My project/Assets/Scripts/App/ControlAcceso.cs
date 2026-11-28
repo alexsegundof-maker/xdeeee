@@ -37,6 +37,7 @@ namespace Composta.App
         TableroManual tableroManual;           // vista del modo Control Manual (sin simulación)
         PanelRegistroCampo registro;           // formulario de medición de campo (nueva o corrección)
         PanelMediciones mediciones;            // lista completa de mediciones con editar / eliminar
+        PanelVolteo volteos;                   // registro de volteos (Control Manual) con editar / eliminar
         PanelLote panelLote;                   // datos del lote, auditoría y eliminación
         PanelCosecha cosecha;                  // cierre del lote con rendimiento y calidad
         PanelHistorial historial;              // todas las compostas: tarjetas, comparación y auditoría
@@ -70,6 +71,7 @@ namespace Composta.App
             registro = gameObject.AddComponent<PanelRegistroCampo>();
             prediccion = gameObject.AddComponent<VentanaPrediccion>();
             mediciones = gameObject.AddComponent<PanelMediciones>();
+            volteos = gameObject.AddComponent<PanelVolteo>();
             panelLote = gameObject.AddComponent<PanelLote>();
             cosecha = gameObject.AddComponent<PanelCosecha>();
             historial = gameObject.AddComponent<PanelHistorial>();
@@ -87,6 +89,7 @@ namespace Composta.App
             mediciones.PedirEditar += r => { if (lotes != null && svc.Sesion.Puede(Permiso.EditarRegistros)) registro.AbrirEdicion(lotes, r); };
             panelLote.AlEliminarLote += AlEliminarLote;
             tableroManual.PedirMediciones += AbrirMediciones;
+            tableroManual.PedirVolteo += AbrirVolteos;
             tableroManual.PedirLote += AbrirLote;
             tableroManual.PedirRegistro += AbrirRegistro;
             tableroManual.PedirAportes += AbrirAportes;
@@ -473,6 +476,12 @@ namespace Composta.App
             mediciones.Abrir(lotes);
         }
 
+        void AbrirVolteos()
+        {
+            if (svc == null || !svc.Sesion.Activa || lotes == null || !lotes.EsLoteManual) return;
+            volteos.Abrir(lotes);
+        }
+
         void AbrirLote()
         {
             if (svc == null || !svc.Sesion.Activa || lotes == null) return;
@@ -485,6 +494,7 @@ namespace Composta.App
         {
             aportes.Cerrar();
             mediciones.Cerrar();
+            volteos.Cerrar();
             registro.Cerrar();
             prediccion.Cerrar();
             if (sim != null) sim.pausado = true;
@@ -548,6 +558,7 @@ namespace Composta.App
             usuarios.Cerrar();
             registro.Cerrar();
             mediciones.Cerrar();
+            volteos.Cerrar();
             panelLote.Cerrar();
             cosecha.Cerrar();
             historial.Cerrar();

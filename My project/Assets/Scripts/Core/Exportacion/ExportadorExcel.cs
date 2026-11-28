@@ -23,7 +23,11 @@ namespace Composta.Core.Exportacion
             var libro = new LibroExcel { Titulo = "Composta · " + (l.Nombre ?? ""), Autor = "Composta " + (versionApp ?? "") };
             var lotes = new[] { l };
             Resumen(libro.AgregarHoja("Resumen"), l, zona, ahoraUtc, versionApp);
-            if (l.Modo == ModoLote.Manual) Mediciones(libro.AgregarHoja("Mediciones"), lotes, zona, false);
+            if (l.Modo == ModoLote.Manual)
+            {
+                Mediciones(libro.AgregarHoja("Mediciones"), lotes, zona, false);
+                Volteos(libro.AgregarHoja("Volteos"), lotes, zona, false);
+            }
             else
             {
                 Bitacora(libro.AgregarHoja("Bitácora"), l, zona);
@@ -48,6 +52,7 @@ namespace Composta.Core.Exportacion
             var libro = new LibroExcel { Titulo = "Composta · bitácora consolidada", Autor = "Composta " + (versionApp ?? "") };
             HojaLotes(libro.AgregarHoja("Lotes"), lista, zona, ahoraUtc);
             Mediciones(libro.AgregarHoja("Mediciones"), lista, zona, true);
+            Volteos(libro.AgregarHoja("Volteos"), lista, zona, true);
             Aportes(libro.AgregarHoja("Aportes"), lista, zona, true);
             Cambios(libro.AgregarHoja("Cambios"), lista, zona, true);
             var info = libro.AgregarHoja("Sobre este archivo");
@@ -119,6 +124,12 @@ namespace Composta.Core.Exportacion
                 Texto("En maduración (sin aportaciones)", l.BloqueadoMaduracion ? "Sí" : "No");
             }
             Dato("Mediciones registradas", Celda.N(Contar(l.Informes), EstiloCelda.Entero));
+            if (l.Modo == ModoLote.Manual)
+            {
+                var volteos = EditorLote.VolteosOrdenados(l);
+                Dato("Volteos registrados", Celda.N(volteos.Count, EstiloCelda.Entero));
+                if (volteos.Count > 0) Dato("Último volteo", Fecha(volteos[volteos.Count - 1].FechaUtc, zona));
+            }
             if (l.Modo != ModoLote.Manual) Dato("Acciones en la bitácora", Celda.N(Contar(l.Comandos), EstiloCelda.Entero));
             Dato("Cambios auditados", Celda.N(Contar(l.Cambios), EstiloCelda.Entero));
 
@@ -217,6 +228,34 @@ namespace Composta.Core.Exportacion
                     n++;
                 }
             if (n == 0) h.Nota(conLote ? "Ningún lote tiene mediciones registradas." : "Todavía no hay mediciones registradas en este lote.");
+        }
+
+        static void Volteos(HojaExcel h, IReadOnlyList<Lote> lotes, TimeZoneInfo zona, bool conLote)
+        {
+            if (conLote) h.Columna("Lote", 9).Columna("Compostera", 16);
+            h.Columna("Fecha del volteo", 18).Columna("Días desde el anterior", 14).Columna("Con riego", 10).Columna("Con material seco", 13)
+             .Columna("Registró", 16).Columna("Nota", 40).Columna("Corregido por", 16).Columna("Corregido el", 18);
+            int n = 0;
+            foreach (var l in lotes)
+            {
+                if (l.Modo != ModoLote.Manual) continue;
+                long anterior = 0;
+                foreach (var v in EditorLote.VolteosOrdenados(l))
+                {
+                    var fila = new List<Celda>();
+                    if (conLote) { fila.Add(Celda.T(EtiquetaCorta(l))); fila.Add(Celda.T(l.Compostera)); }
+                    fila.Add(Fecha(v.FechaUtc, zona));
+                    fila.Add(anterior > 0 ? Celda.N(Math.Round(new TimeSpan(v.FechaUtc - anterior).TotalDays, 1), EstiloCelda.Decimal1) : Celda.Vacia);
+                    fila.Add(Celda.T(v.ConRiego ? "Sí" : "No"));
+                    fila.Add(Celda.T(v.ConMaterialSeco ? "Sí" : "No"));
+                    fila.Add(Celda.T(v.Usuario)); fila.Add(Celda.T(v.Nota)); fila.Add(Celda.T(v.EditadoPor));
+                    fila.Add(string.IsNullOrEmpty(v.EditadoPor) ? Celda.Vacia : Fecha(v.EditadoUtc, zona));
+                    h.Fila(fila.ToArray());
+                    anterior = v.FechaUtc;
+                    n++;
+                }
+            }
+            if (n == 0) h.Nota(conLote ? "Ningún lote tiene volteos registrados." : "Todavía no hay volteos registrados en este lote.");
         }
 
         static void Aportes(HojaExcel h, IReadOnlyList<Lote> lotes, TimeZoneInfo zona, bool conLote)

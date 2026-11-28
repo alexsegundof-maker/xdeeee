@@ -30,6 +30,9 @@ namespace Composta.Core.Campo
         public BalanceMezcla Balance = new BalanceMezcla();       // C:N, humedad y peso de entrada (con aportaciones)
         public EstimacionMaduracion Madurez;                       // null si no se indicó la fecha actual
         public bool Estabilizado;                                  // listo para iniciar la maduración
+        public int Volteos;                                        // volteos registrados
+        public VolteoCampo UltimoVolteo;                           // el más reciente (null si no hay)
+        public float? DiasSinVoltear;                              // desde el último volteo o, sin volteos, desde el inicio
     }
 
     // Interpreta los registros de campo con reglas de compostaje conocidas.
@@ -60,6 +63,15 @@ namespace Composta.Core.Campo
             if (lote == null) return e;
             e.Balance = BalanceLote.Calcular(lote);
             if (ahoraUtc.HasValue) e.Madurez = Maduracion.Estimar(lote, ahoraUtc.Value);
+            var volteos = EditorLote.VolteosOrdenados(lote);
+            e.Volteos = volteos.Count;
+            if (volteos.Count > 0) e.UltimoVolteo = volteos[volteos.Count - 1];
+            if (ahoraUtc.HasValue)
+            {
+                long desde = e.UltimoVolteo != null ? e.UltimoVolteo.FechaUtc
+                           : (e.Madurez != null ? e.Madurez.InicioUtc.Ticks : lote.CreadoUtc);
+                e.DiasSinVoltear = (float)Math.Max(0.0, (ahoraUtc.Value - new DateTime(desde, DateTimeKind.Utc)).TotalDays);
+            }
             if (regs.Count == 0)
             {
                 RecomendarBalance(e, PerfilComposta.Crear(lote.Tipo, lote.PesoKg, true), lote);
@@ -86,7 +98,7 @@ namespace Composta.Core.Campo
             if (refInicio > 0f) e.PerdidaPesoTotalPct = (refInicio - e.Ultimo.PesoKg) / refInicio * 100f;
 
             EvaluarNiveles(e, perfil);
-            DeducirFase(e, regs, perfil);
+            DeducirFase(e, regs, perfil, lote);
             Recomendar(e, perfil, lote);
             return e;
         }
@@ -116,8 +128,24 @@ namespace Composta.Core.Campo
              : v < l.AvisoMin || v > l.AvisoMax ? NivelEstado.Aviso : NivelEstado.Ok;
 
         // Fase estimada con reglas: temperatura actual, si ya hubo fase caliente, tiempo y ritmo de pérdida de peso
-        static void DeducirFase(EstadoCampo e, List<InformeCampo> regs, PerfilComposta p)
+        public const float HorasEfectoVolteo = 36f;     // tras voltear, la temperatura baja y se recupera en 1–2 días
+
+        static void DeducirFase(EstadoCampo e, List<InformeCampo> regs, PerfilComposta p, Lote lote)
         {
+            // Medición tomada justo después de un volteo: una baja de temperatura no es el fin de la fase caliente
+            if (e.Anterior != null && e.Anterior.Temperatura >= 45f && e.Ultimo.Temperatura < 45f && e.Ultimo.Temperatura >= 35f &&
+                p.Tipo != TipoComposta.Vermicomposta)
+            {
+                foreach (var v in EditorLote.VolteosOrdenados(lote))
+                {
+                    double horas = new TimeSpan(e.Ultimo.FechaUtc - v.FechaUtc).TotalHours;
+                    if (horas < 0 || horas > HorasEfectoVolteo || v.FechaUtc < e.Anterior.FechaUtc) continue;
+                    e.Fase = Etapa.Termofilica;
+                    e.ExplicacionFase = string.Format(C, "La temperatura bajó porque volteaste {0:F0} h antes de medir; suele recuperarse en 1–2 días.", horas);
+                    return;
+                }
+            }
+
             float t = e.Ultimo.Temperatura;
             bool huboCaliente = false;
             foreach (var r in regs) if (r.Temperatura >= 45f) huboCaliente = true;
@@ -156,12 +184,29 @@ namespace Composta.Core.Campo
             var lt = p.LimitesDe(Magnitud.Temperatura);
             void Add(NivelEstado n, string titulo, string detalle) => e.Recomendaciones.Add(new Recomendacion { Nivel = n, Titulo = titulo, Detalle = detalle });
 
+            // Riego o material seco registrados con un volteo DESPUÉS de la última medición: ya se atendió
+            VolteoCampo riegoPosterior = null, secoPosterior = null;
+            foreach (var v in EditorLote.VolteosOrdenados(lote))
+                if (v.FechaUtc > u.FechaUtc) { if (v.ConRiego) riegoPosterior = v; if (v.ConMaterialSeco) secoPosterior = v; }
+
             if (u.Humedad < lh.AvisoMin)
-                Add(u.Humedad < lh.CriticoMin ? NivelEstado.Critico : NivelEstado.Aviso, "Regar",
-                    string.Format(C, "Humedad {0:F0} % (ideal {1:F0}–{2:F0} %). Sin agua los microbios se detienen.", u.Humedad, lh.AvisoMin, lh.AvisoMax));
+            {
+                if (riegoPosterior != null)
+                    Add(NivelEstado.Ok, "Ya regaste después de la última medición",
+                        string.Format(C, "La humedad medida era {0:F0} %. Registra una medición para confirmar que volvió a {1:F0}–{2:F0} %.", u.Humedad, lh.AvisoMin, lh.AvisoMax));
+                else
+                    Add(u.Humedad < lh.CriticoMin ? NivelEstado.Critico : NivelEstado.Aviso, "Regar",
+                        string.Format(C, "Humedad {0:F0} % (ideal {1:F0}–{2:F0} %). Sin agua los microbios se detienen.", u.Humedad, lh.AvisoMin, lh.AvisoMax));
+            }
             else if (u.Humedad > lh.AvisoMax)
-                Add(u.Humedad > lh.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Voltear y agregar material seco",
-                    string.Format(C, "Humedad {0:F0} %: falta oxígeno y aparecen malos olores. Agrega hojas secas o cartón.", u.Humedad));
+            {
+                if (secoPosterior != null)
+                    Add(NivelEstado.Ok, "Ya agregaste material seco después de la última medición",
+                        string.Format(C, "La humedad medida era {0:F0} %. Registra una medición para confirmar que bajó.", u.Humedad));
+                else
+                    Add(u.Humedad > lh.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Voltear y agregar material seco",
+                        string.Format(C, "Humedad {0:F0} %: falta oxígeno y aparecen malos olores. Agrega hojas secas o cartón.", u.Humedad));
+            }
 
             if (u.Temperatura > lt.AvisoMax)
                 Add(u.Temperatura > lt.CriticoMax ? NivelEstado.Critico : NivelEstado.Aviso, "Voltear para bajar la temperatura",
@@ -183,6 +228,8 @@ namespace Composta.Core.Campo
                 Add(NivelEstado.Ok, "Peso fuera del rango ideal",
                     string.Format(C, "{0:0.#} kg funciona, pero el rango ideal para {1} es {2:0.#}–{3:0.#} kg.", u.PesoKg, p.Nombre, p.PesoMin, p.PesoMax));
 
+            RecomendarVolteo(e, p, lote);
+
             e.Estabilizado = e.Fase == Etapa.Maduracion;
             if (e.Estabilizado && !lote.BloqueadoMaduracion)
                 Add(NivelEstado.Aviso, "Lote estabilizado: evita nuevas aportaciones",
@@ -203,6 +250,24 @@ namespace Composta.Core.Campo
 
             if (e.Recomendaciones.Count == 0)
                 Add(NivelEstado.Ok, "Todo en orden", "Los valores medidos están dentro de lo recomendado. Sigue registrando cada semana.");
+        }
+
+        public const float DiasMaximosSinVoltear = 7f;
+
+        // Fase activa (caliente o calentándose): voltear cada 3–7 días. En maduración ya no hace falta.
+        static void RecomendarVolteo(EstadoCampo e, PerfilComposta p, Lote lote)
+        {
+            if (!e.DiasSinVoltear.HasValue || lote.BloqueadoMaduracion || p.Tipo == TipoComposta.Vermicomposta) return;
+            bool activa = e.Fase == Etapa.Termofilica || (e.Fase == Etapa.Mesofilica && e.Ultimo.Temperatura >= 40f);
+            if (!activa || e.DiasSinVoltear.Value <= DiasMaximosSinVoltear) return;
+            int dias = (int)Math.Floor(e.DiasSinVoltear.Value);
+            e.Recomendaciones.Add(new Recomendacion
+            {
+                Nivel = e.DiasSinVoltear.Value > 2 * DiasMaximosSinVoltear ? NivelEstado.Critico : NivelEstado.Aviso,
+                Titulo = e.UltimoVolteo == null ? $"Voltea: no hay volteos registrados en {dias} días" : $"Voltea: llevas {dias} días sin voltear",
+                Detalle = "En la fase caliente conviene voltear cada 3–7 días para que entre aire, se reparta el calor y no aparezcan malos olores. " +
+                          "Regístralo con «Registrar volteo»."
+            });
         }
 
         // Recomendaciones que salen de lo que ENTRÓ al lote (carga inicial + aportaciones)

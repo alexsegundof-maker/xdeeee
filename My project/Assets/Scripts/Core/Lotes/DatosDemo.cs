@@ -160,6 +160,15 @@ namespace Composta.Core.Lotes
                 string usuario = i % 2 == 0 ? UsuarioA : UsuarioB;
                 eventos.Add((t, () => Ok(EditorLote.AgregarMedicion(l, x.t, x.h, x.p, x.nota, t, usuario, t), "medición")));
             }
+            // Volteos: al día siguiente de cada medición en fase activa (≥ 40 °C), con riego si estaba seca
+            DateTime limite = p.Cosecha.HasValue ? Dia(p.Cosecha.Value.dia, 18) : ahoraUtc;
+            foreach (var x in p.Mediciones)
+            {
+                var t = Dia(x.dia + 1, 15);
+                if (x.t < 40f || t >= limite || t > ahoraUtc) continue;
+                bool riego = x.h < 45f;
+                eventos.Add((t, () => Ok(EditorLote.AgregarVolteo(l, t, riego, false, riego ? "Estaba seca: se regó al voltear" : "", UsuarioB, t), "volteo")));
+            }
             eventos.Sort((x, y) => x.t.CompareTo(y.t));
             foreach (var ev in eventos) ev.accion();
 

@@ -33,7 +33,7 @@ namespace Composta.Core.Textos
             => a == AccionCambio.Creacion ? "creación" : a == AccionCambio.Edicion ? "edición" : "eliminación";
 
         public static string Entidad(EntidadCambio e)
-            => e == EntidadCambio.Medicion ? "medición" : e == EntidadCambio.Aporte ? "aporte" : "lote";
+            => e == EntidadCambio.Medicion ? "medición" : e == EntidadCambio.Aporte ? "aporte" : e == EntidadCambio.Volteo ? "volteo" : "lote";
 
         public static string Comando(TipoComando t)
         {

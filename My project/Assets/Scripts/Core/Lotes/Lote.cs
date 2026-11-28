@@ -55,7 +55,23 @@ namespace Composta.Core.Lotes
     }
 
     public enum AccionCambio { Creacion = 0, Edicion = 1, Eliminacion = 2 }
-    public enum EntidadCambio { Medicion = 0, Aporte = 1, Lote = 2 }
+    public enum EntidadCambio { Medicion = 0, Aporte = 1, Lote = 2, Volteo = 3 }
+
+    // Volteo registrado a mano (Control Manual): airea la pila. Sin sensor de oxígeno, la frecuencia de volteo
+    // es la mejor señal de aireación; también explica bajas de temperatura justo después de voltear.
+    [Serializable]
+    public class VolteoCampo
+    {
+        public string Id;
+        public long FechaUtc;          // cuándo se volteó
+        public long RegistradoUtc;     // cuándo se capturó en la app
+        public bool ConRiego;          // se regó al voltear
+        public bool ConMaterialSeco;   // se agregó material seco al voltear
+        public string Nota;
+        public string Usuario;
+        public string EditadoPor;
+        public long EditadoUtc;
+    }
 
     // Bitácora de auditoría: quién cambió qué y cuándo (nunca se borra)
     [Serializable]
@@ -100,6 +116,7 @@ namespace Composta.Core.Lotes
         public List<Aporte> Aportes = new List<Aporte>();
         public List<Campo.InformeCampo> Informes = new List<Campo.InformeCampo>();   // informes semanales (Manual)
         public List<CambioLote> Cambios = new List<CambioLote>();                      // auditoría de ediciones y borrados
+        public List<VolteoCampo> Volteos = new List<VolteoCampo>();                    // volteos registrados (Control Manual)
 
         public float DiasSimulados => TicksSimulados / 24f;
 

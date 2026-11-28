@@ -88,6 +88,22 @@ namespace Composta.Core.Lotes
             return sb.ToString();
         }
 
+        // Volteos registrados a mano (Control Manual)
+        public static string Volteos(Lote l)
+        {
+            var sb = new StringBuilder("fecha_utc,con_riego,con_material_seco,usuario,nota,registrado_utc,editado_por,editado_utc\n");
+            foreach (var v in EditorLote.VolteosOrdenados(l))
+                sb.Append(Fecha(v.FechaUtc)).Append(',')
+                  .Append(v.ConRiego ? "sí" : "no").Append(',')
+                  .Append(v.ConMaterialSeco ? "sí" : "no").Append(',')
+                  .Append(Campo(v.Usuario)).Append(',')
+                  .Append(Campo(v.Nota)).Append(',')
+                  .Append(Fecha(v.RegistradoUtc)).Append(',')
+                  .Append(Campo(v.EditadoPor)).Append(',')
+                  .Append(Fecha(v.EditadoUtc)).Append('\n');
+            return sb.ToString();
+        }
+
         // Auditoría: quién creó, corrigió o eliminó cada registro (se exporta aunque esté vacía)
         public static string Cambios(Lote l)
         {
@@ -143,6 +159,7 @@ namespace Composta.Core.Lotes
                 Fila("calidad", ev.Calidad.ToString());
             }
             if (l.Modo == ModoLote.Manual) Fila("mediciones_registradas", (l.Informes?.Count ?? 0).ToString(C));
+            if (l.Modo == ModoLote.Manual) Fila("volteos_registrados", EditorLote.VolteosOrdenados(l).Count.ToString(C));
             Fila("cambios_auditados", (l.Cambios?.Count ?? 0).ToString(C));
             return sb.ToString();
         }

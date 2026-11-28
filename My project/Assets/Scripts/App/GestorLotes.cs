@@ -245,6 +245,42 @@ namespace Composta.App
             return Modificar(l => EditorLote.EliminarMedicion(l, id, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
         }
 
+        // ---------------- Volteos (Control Manual) ----------------
+        // Fecha vacía = ahora. Al editar, si la fecha mostrada no cambió se conserva exacta.
+        public bool RegistrarVolteo(string fechaTexto, bool conRiego, bool conMaterialSeco, string nota, out string mensaje)
+        {
+            if (!svc.Sesion.Puede(Permiso.RegistrarInformes)) { mensaje = "Tu rol no permite registrar volteos."; return false; }
+            if (LoteActual == null) { mensaje = "No hay un lote activo. Crea una composta primero."; return false; }
+            if (!ValidadorFechaMedicion.Validar(fechaTexto, Zona, AhoraUtc, out DateTime fecha, out mensaje)) return false;
+            return Modificar(l => EditorLote.AgregarVolteo(l, fecha, conRiego, conMaterialSeco, nota, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
+        }
+
+        public bool ActualizarVolteo(string id, string fechaTexto, bool conRiego, bool conMaterialSeco, string nota, out string mensaje)
+        {
+            if (!svc.Sesion.Puede(Permiso.EditarRegistros)) { mensaje = "Tu rol no permite corregir volteos."; return false; }
+            var actual = LoteActual?.Volteos?.Find(x => x != null && x.Id == id);
+            if (actual == null) { mensaje = "El volteo ya no existe."; return false; }
+            DateTime fecha;
+            string t = (fechaTexto ?? "").Trim();
+            if (t == ValidadorFechaMedicion.Formatear(actual.FechaUtc, Zona)) fecha = new DateTime(actual.FechaUtc, DateTimeKind.Utc);
+            else if (!ValidadorFechaMedicion.Validar(t, Zona, AhoraUtc, out fecha, out mensaje)) return false;
+            return Modificar(l => EditorLote.EditarVolteo(l, id, fecha, conRiego, conMaterialSeco, nota, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
+        }
+
+        public bool EliminarVolteo(string id, out string mensaje)
+        {
+            if (!svc.Sesion.Puede(Permiso.EditarRegistros)) { mensaje = "Tu rol no permite eliminar volteos."; return false; }
+            return Modificar(l => EditorLote.EliminarVolteo(l, id, Usuario, AhoraUtc), AlCambiarRegistros, out mensaje);
+        }
+
+        // Aviso previo (antes de guardar) si ya hay un volteo muy cercano a la fecha escrita
+        public string AvisoVolteo(string fechaTexto, string idExcluir)
+        {
+            if (LoteActual == null) return null;
+            if (!ValidadorFechaMedicion.Validar(fechaTexto, Zona, AhoraUtc, out DateTime fecha, out _)) return null;
+            return EditorLote.AvisoVolteoCercano(LoteActual, fecha, idExcluir);
+        }
+
         // ---------------- Aportes de residuos (ambos modos) ----------------
         // Fecha vacía = ahora. En una simulación la aportación entra en la hora simulada actual (la fecha no aplica).
         public bool RegistrarAporte(string kgTexto, MaterialEspecifico material, string humedadTexto, string fechaTexto, string nota, out string mensaje)
@@ -607,7 +643,11 @@ namespace Composta.App
                     ("aportes.csv", ExportadorCsv.ABytes(ExportadorCsv.Aportes(lote))),
                     ("cambios.csv", ExportadorCsv.ABytes(ExportadorCsv.Cambios(lote)))
                 };
-                if (lote.Modo == ModoLote.Manual) csv.Add(("mediciones.csv", ExportadorCsv.ABytes(ExportadorCsv.Mediciones(lote))));
+                if (lote.Modo == ModoLote.Manual)
+                {
+                    csv.Add(("mediciones.csv", ExportadorCsv.ABytes(ExportadorCsv.Mediciones(lote))));
+                    csv.Add(("volteos.csv", ExportadorCsv.ABytes(ExportadorCsv.Volteos(lote))));
+                }
                 else
                 {
                     csv.Add(("bitacora.csv", ExportadorCsv.ABytes(ExportadorCsv.Bitacora(lote))));
@@ -628,7 +668,7 @@ namespace Composta.App
                 foreach (var (nombre, datos) in csv) svc.Almacen.EscribirBytes(carpetaClave + nombre, datos);
                 r.RutaExcel = svc.Almacen.RutaAbsoluta(carpetaClave + r.NombreExcel);
                 r.Carpeta = System.IO.Path.GetDirectoryName(r.RutaExcel);
-                r.Hojas = lote.Modo == ModoLote.Manual ? "Resumen, Mediciones, Aportes y Cambios" : "Resumen, Bitácora, Historial, Aportes y Cambios";
+                r.Hojas = lote.Modo == ModoLote.Manual ? "Resumen, Mediciones, Volteos, Aportes y Cambios" : "Resumen, Bitácora, Historial, Aportes y Cambios";
 
                 if (DescargasAndroid.Disponible) CopiarADescargas(r, excel, csv, $"Composta/CSV/{sello}_{slug}");
                 resultado = r;
@@ -662,7 +702,7 @@ namespace Composta.App
                 r.NombreExcel = $"bitacora-consolidada_{sello}.xlsx";
                 r.RutaExcel = svc.Almacen.RutaAbsoluta(clave);
                 r.Carpeta = System.IO.Path.GetDirectoryName(r.RutaExcel);
-                r.Hojas = $"Lotes ({lotes.Count}), Mediciones, Aportes y Cambios";
+                r.Hojas = $"Lotes ({lotes.Count}), Mediciones, Volteos, Aportes y Cambios";
                 if (DescargasAndroid.Disponible) CopiarADescargas(r, excel, null, null);
                 resultado = r;
                 return true;

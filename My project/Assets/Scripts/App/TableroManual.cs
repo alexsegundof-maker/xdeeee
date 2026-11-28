@@ -18,6 +18,7 @@ namespace Composta.App
         public event Action PedirAportes;
         public event Action PedirExportar;
         public event Action PedirPrediccion;
+        public event Action PedirVolteo;          // registrar / corregir volteos del lote
         public event Action PedirMediciones;      // lista completa para corregir o eliminar
         public event Action PedirLote;            // datos del lote e historial de cambios
         public event Action PedirHistorial;       // todas las composteras: activas y cosechadas
@@ -33,7 +34,7 @@ namespace Composta.App
         Image fondoBalanceNivel;
         Text txtLote, txtEstadoBanner, txtFase, txtFaseDetalle, txtRecs, txtHistorial, txtVacioPie;
         Image fondoBanner;
-        Button btnRegistrarBanner, btnRegistrarVacio;
+        Button btnRegistrarBanner, btnRegistrarVacio, btnVolteo;
         readonly Text[] kpiValor = new Text[3], kpiDelta = new Text[3], kpiEstado = new Text[3];
         readonly Image[] kpiFranja = new Image[3], kpiFondoEstado = new Image[3];
         readonly RawImage[] imgGraf = new RawImage[3];
@@ -65,6 +66,7 @@ namespace Composta.App
             string sep = $"  <color={Tema.HexDe(Tema.TextoTenue)}>·</color>  ";
             txtLote.text = $"<b>{UIFabrica.SinRich(lote.Etiqueta)}</b>{sep}{UIFabrica.SinRich(perfil.Nombre)}{sep}" +
                            $"{e.Registros} {(e.Registros == 1 ? "medición" : "mediciones")}" +
+                           (e.Volteos > 0 ? $"{sep}{e.Volteos} {(e.Volteos == 1 ? "volteo" : "volteos")}" : "") +
                            (lote.BloqueadoMaduracion ? $"{sep}<color={Tema.HexDe(Tema.Aviso)}>en maduración</color>" : "") +
                            (lote.Demo ? $"{sep}<color={Tema.HexDe(Tema.AcentoPrediccion)}>DEMO</color>" : "");
             ActualizarBanner(s, puedeRegistrar);
@@ -129,16 +131,22 @@ namespace Composta.App
                 t.Add((dia, r.Temperatura)); h.Add((dia, r.Humedad)); p.Add((dia, r.PesoKg));
                 pesoMax = Math.Max(pesoMax, r.PesoKg);
             }
+            // Volteos como líneas verticales punteadas, en días desde la primera medición
+            var volteos = new List<float>();
+            if (regs.Count > 0)
+                foreach (var v in EditorLote.VolteosOrdenados(lote))
+                    volteos.Add((float)new TimeSpan(v.FechaUtc - regs[0].FechaUtc).TotalDays);
             var zt = perfil.ZonaIdeal(Magnitud.Temperatura);
             var zh = perfil.ZonaIdeal(Magnitud.Humedad);
-            texGraf[0] = DibujanteGrafica.DibujarPuntos(t, 0f, 80f, zt, DibujanteGrafica.ColorDe(Magnitud.Temperatura), AnchoGraf, AltoGraf, texGraf[0]);
-            texGraf[1] = DibujanteGrafica.DibujarPuntos(h, 0f, 100f, zh, DibujanteGrafica.ColorDe(Magnitud.Humedad), AnchoGraf, AltoGraf, texGraf[1]);
+            texGraf[0] = DibujanteGrafica.DibujarPuntos(t, 0f, 80f, zt, DibujanteGrafica.ColorDe(Magnitud.Temperatura), AnchoGraf, AltoGraf, texGraf[0], volteos);
+            texGraf[1] = DibujanteGrafica.DibujarPuntos(h, 0f, 100f, zh, DibujanteGrafica.ColorDe(Magnitud.Humedad), AnchoGraf, AltoGraf, texGraf[1], volteos);
             texGraf[2] = DibujanteGrafica.DibujarPuntos(p, 0f, pesoMax * 1.2f, (perfil.PesoMin, perfil.PesoMax),
-                                                        new Color32(240, 162, 74, 255), AnchoGraf, AltoGraf, texGraf[2]);
+                                                        new Color32(240, 162, 74, 255), AnchoGraf, AltoGraf, texGraf[2], volteos);
             for (int i = 0; i < 3; i++) { imgGraf[i].texture = texGraf[i]; imgGraf[i].color = Color.white; }
 
             float dias = regs.Count > 1 ? AnalisisCampo.Dias(regs[0], regs[regs.Count - 1]) : 0f;
-            string rango = regs.Count > 1 ? string.Format(C, "{0} mediciones en {1:F0} días", regs.Count, dias) : "1 medición";
+            string rango = (regs.Count > 1 ? string.Format(C, "{0} mediciones en {1:F0} días", regs.Count, dias) : "1 medición") +
+                           (volteos.Count > 0 ? " · punteado = volteo" : "");
             txtGrafInfo[0].text = string.Format(C, "ideal {0:F0}–{1:F0} °C · {2}", zt.min, zt.max, rango);
             txtGrafInfo[1].text = string.Format(C, "ideal {0:F0}–{1:F0} % · {2}", zh.min, zh.max, rango);
             txtGrafInfo[2].text = string.Format(C, "recomendado {0:0.#}–{1:0.#} kg · {2}", perfil.PesoMin, perfil.PesoMax, rango);
@@ -262,19 +270,27 @@ namespace Composta.App
                                 new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(14f, 0f), "!", 26f, UIFabrica.ColIconoAviso);
             // Móvil: arriba a la derecha (con anclas puntuales, los desplazamientos definen posición y tamaño 26×26)
             Responsivo.En(icono, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-38f, -38f), new Vector2(-12f, -12f), new Vector2(1f, 1f));
-            var aviso = UIFabrica.Texto(banner, "Aviso", new Vector2(0.025f, 0f), new Vector2(0.43f, 1f), 18, TextAnchor.MiddleLeft, Tema.AcentoManual);
+            var aviso = UIFabrica.Texto(banner, "Aviso", new Vector2(0.025f, 0f), new Vector2(0.36f, 1f), 18, TextAnchor.MiddleLeft, Tema.AcentoManual);
             aviso.text = "<b>Sensores físicos no conectados</b> · Modo de registro manual activo";
             aviso.resizeTextForBestFit = true; aviso.resizeTextMinSize = 12; aviso.resizeTextMaxSize = 18;
             Responsivo.En(aviso, new Vector2(0.02f, 0.68f), new Vector2(0.88f, 0.98f));
-            txtEstadoBanner = UIFabrica.Texto(banner, "Estado", new Vector2(0.43f, 0f), new Vector2(0.64f, 1f), 17, TextAnchor.MiddleLeft, Tema.TextoPrimario);
+            txtEstadoBanner = UIFabrica.Texto(banner, "Estado", new Vector2(0.36f, 0f), new Vector2(0.56f, 1f), 17, TextAnchor.MiddleLeft, Tema.TextoPrimario);
             txtEstadoBanner.resizeTextForBestFit = true; txtEstadoBanner.resizeTextMinSize = 11; txtEstadoBanner.resizeTextMaxSize = 17;
             Responsivo.En(txtEstadoBanner, new Vector2(0.02f, 0.40f), new Vector2(0.98f, 0.68f));
-            var prediccion = UIFabrica.Boton(banner, "Predicción", new Vector2(0.65f, 0.14f), new Vector2(0.78f, 0.86f), 18,
+            var prediccion = UIFabrica.Boton(banner, "Predicción", new Vector2(0.565f, 0.14f), new Vector2(0.68f, 0.86f), 18,
                                              Tema.ConAlfa(Tema.AcentoPrediccion, 0.85f), () => PedirPrediccion?.Invoke());
-            Responsivo.En(prediccion, new Vector2(0.02f, 0.04f), new Vector2(0.36f, 0.37f));
-            btnRegistrarBanner = UIFabrica.Boton(banner, "Registrar medición semanal", new Vector2(0.79f, 0.14f), new Vector2(0.995f, 0.86f), 18,
+            Responsivo.En(prediccion, new Vector2(0.02f, 0.04f), new Vector2(0.30f, 0.37f));
+            btnVolteo = UIFabrica.Boton(banner, "Registrar volteo", new Vector2(0.685f, 0.14f), new Vector2(0.79f, 0.86f), 17,
+                                        Tema.BotonNeutro, () => PedirVolteo?.Invoke());
+            Responsivo.En(btnVolteo, new Vector2(0.31f, 0.04f), new Vector2(0.55f, 0.37f));
+            btnRegistrarBanner = UIFabrica.Boton(banner, "Registrar medición semanal", new Vector2(0.795f, 0.14f), new Vector2(0.995f, 0.86f), 18,
                                                  Tema.AcentoManual, () => PedirRegistro?.Invoke());
-            Responsivo.En(btnRegistrarBanner, new Vector2(0.38f, 0.04f), new Vector2(0.98f, 0.37f));
+            Responsivo.En(btnRegistrarBanner, new Vector2(0.56f, 0.04f), new Vector2(0.98f, 0.37f));
+            foreach (var b in new[] { prediccion, btnVolteo, btnRegistrarBanner })
+            {
+                var et = UIFabrica.Etiqueta(b);
+                et.resizeTextForBestFit = true; et.resizeTextMinSize = 11; et.resizeTextMaxSize = 18;
+            }
             UIFabrica.Etiqueta(btnRegistrarBanner).color = Tema.Fondo;
             UIFabrica.Etiqueta(btnRegistrarBanner).fontStyle = FontStyle.Bold;
 

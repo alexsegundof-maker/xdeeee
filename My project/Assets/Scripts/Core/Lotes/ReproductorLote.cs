@@ -30,6 +30,8 @@ namespace Composta.Core.Lotes
             if (l.Aportes == null) l.Aportes = new List<Aporte>();
             if (l.Informes == null) l.Informes = new List<Campo.InformeCampo>();
             if (l.Cambios == null) l.Cambios = new List<CambioLote>();
+            if (l.Volteos == null) l.Volteos = new List<VolteoCampo>();
+            l.Volteos.RemoveAll(v => v == null || v.FechaUtc <= 0);
             l.Cambios.RemoveAll(c => c == null);
             if (!Enum.IsDefined(typeof(TipoComposta), l.Tipo)) { l.Tipo = TipoComposta.PilaAbierta; avisos.Add("tipo de composta desconocido"); }
 

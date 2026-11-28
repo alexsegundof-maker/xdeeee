@@ -157,8 +157,10 @@ public static class DibujanteGrafica
 
     // Gráfica SOLO con puntos medidos (Control Manual): sin curvas inventadas entre mediciones.
     // Los puntos se unen con una línea fina punteada para leer la tendencia; cada medición es un círculo.
+    // volteos: posiciones x (mismas unidades que los puntos) de volteos registrados: líneas verticales punteadas ámbar
     public static Texture2D DibujarPuntos(System.Collections.Generic.IList<(float x, float v)> puntos, float yMin, float yMax,
-                                          (float min, float max)? zona, Color32 color, int w, int h, Texture2D reutilizar = null)
+                                          (float min, float max)? zona, Color32 color, int w, int h, Texture2D reutilizar = null,
+                                          System.Collections.Generic.IList<float> volteos = null)
     {
         w = Mathf.Max(w, 32); h = Mathf.Max(h, 32);
         var buf = new Color32[w * h];
@@ -178,6 +180,10 @@ public static class DibujanteGrafica
         if (zona.HasValue) Rellenar(buf, w, h, x0, Y(zona.Value.min), x1, Y(zona.Value.max), ColZona);
         for (int i = 1; i < 4; i++) { int y = y0 + (y1 - y0) * i / 4; Rellenar(buf, w, h, x0, y, x1, y, ColRejilla); }
         Rellenar(buf, w, h, x0, y0, x1, y0, ColEje);
+
+        if (volteos != null)
+            foreach (var vx in volteos)
+                if (Finito(vx) && vx >= xMin && vx <= xMax) { int x = X(vx); LineaPunteada(buf, w, h, x, y0, x, y1, ColVolteo); }
 
         if (puntos != null)
         {

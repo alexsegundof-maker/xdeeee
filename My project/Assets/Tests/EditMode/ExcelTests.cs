@@ -122,7 +122,7 @@ namespace Composta.Tests
         public void LoteManual_TieneLasHojasYPartesObligatorias()
         {
             var partes = Abrir(ExportadorExcel.Generar(LoteManual(), null, Mexico, Ahora, "1.1.2"));
-            CollectionAssert.AreEqual(new[] { "Resumen", "Mediciones", "Aportes", "Cambios" }, NombresDeHojas(partes));
+            CollectionAssert.AreEqual(new[] { "Resumen", "Mediciones", "Volteos", "Aportes", "Cambios" }, NombresDeHojas(partes));
             foreach (var p in new[] { "[Content_Types].xml", "_rels/.rels", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "docProps/core.xml", "docProps/app.xml" })
                 Xml(partes, p);                                   // todas las partes son XML bien formado
             for (int i = 1; i <= 4; i++) Xml(partes, $"xl/worksheets/sheet{i}.xml");
@@ -208,7 +208,7 @@ namespace Composta.Tests
             CollectionAssert.Contains(textos, "Composta 1.1.2");
             Assert.IsNull(hoja.Descendants(M + "pane").SingleOrDefault(), "el resumen no es una tabla");
 
-            var aportes = Xml(partes, "xl/worksheets/sheet3.xml");
+            var aportes = Xml(partes, "xl/worksheets/sheet4.xml");
             Assert.AreEqual("Hojarasca seca", Texto(aportes, "D2"));
             Assert.AreEqual("Café (carbono)", Texto(aportes, "E2"));
         }

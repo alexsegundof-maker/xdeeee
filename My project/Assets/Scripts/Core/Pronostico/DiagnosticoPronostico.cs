@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Composta.Core.Campo;
@@ -189,6 +189,11 @@ namespace Composta.Core.Pronostico
             if (finCaliente != null && !(lote?.BloqueadoMaduracion ?? false))
                 Accion(4, NivelEstado.Ok, $"Evita agregar residuos verdes después del {formatearDia(finCaliente.DiasDesdeAhora)}: reiniciarían la descomposición y retrasarían la cosecha.");
 
+            if (analisis != null)
+            {
+                var rv = analisis.Recomendaciones.Find(r => r.Titulo.StartsWith("Voltea:", StringComparison.Ordinal));
+                if (rv != null) Accion(1, rv.Nivel, rv.Titulo.Replace("Voltea: ", "Voltea hoy: ") + ". Así entra aire y no se acumulan malos olores.");
+            }
             if (analisis != null && analisis.Estabilizado && !lote.BloqueadoMaduracion)
                 Accion(1, NivelEstado.Aviso, "Inicia la maduración: la pila ya se estabilizó y no conviene agregar más residuos.");
 

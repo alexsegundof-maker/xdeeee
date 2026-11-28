@@ -36,6 +36,7 @@ Assets/Scripts/
 | 20 | Canvas Sesion | `Nombre · Rol` + «Usuarios/Mi cuenta» + «Salir» (x 0.405–0.655 de la barra superior) |
 | 37 | Canvas Detalle / Comparar lotes | auditoría completa de un lote y comparación de 2–3 lotes |
 | 38 | Canvas Mediciones / Lote | lista de mediciones y datos del lote (debajo del formulario de edición) |
+| 39 | Canvas Volteos | registrar, corregir y eliminar volteos (Control Manual) |
 | 41 | Canvas Cosecha | registrar la cosecha con rendimiento y calidad en vivo |
 | 40 | Canvas Aportes / Usuarios / Registro | modales |
 | 60 | Canvas Dialogo | confirmaciones y reportes |
@@ -244,3 +245,28 @@ hereda el estilo; cambiar la identidad visual es editar `Tema.cs`.
   3 gráficas y una ficha con fecha, valores, fase y eventos del día.
 - **Hitos**: «Hitos clave» (fase caliente, pico, fin, maduración, cosecha) o «Todos los eventos»; el próximo se marca
   como SIGUIENTE.
+
+## Registro de volteos (versión 1.1.2, Control Manual)
+
+Botón **«Registrar volteo»** en la franja superior del tablero manual (`PanelVolteo`, canvas 39). El formulario pide:
+
+- **Fecha y hora** (opcional; vacía = ahora). Se rechazan fechas futuras y anteriores al inicio del lote.
+- **«También regué»** y **«También agregué material seco»**: casillas que cambian las recomendaciones.
+- **Nota** opcional.
+
+Debajo están todos los volteos, del más reciente al más antiguo, con los días transcurridos desde el anterior. Cada uno tiene **Editar** y **Eliminar**, y los cambios quedan en la auditoría (`EntidadCambio.Volteo`). Si ya hay otro volteo a menos de 12 h, aparece un aviso de posible duplicado, pero no se bloquea el registro.
+
+Registrar volteos necesita el permiso `RegistrarInformes`; corregirlos y eliminarlos, `EditarRegistros`. Se guardan en `Lote.Volteos` (`VolteoCampo`). `ReproductorLote.Sanear` descarta los nulos y los que no tienen fecha.
+
+Lo que cambia con los volteos registrados:
+
+| Dónde | Efecto |
+|---|---|
+| Recomendaciones (`AnalisisCampo.RecomendarVolteo`) | En fase activa (termofílica, o mesofílica con 40 °C o más), si pasan más de 7 días sin voltear: «Voltea: llevas N días sin voltear». Es un aviso, y pasa a crítico después de 14 días. No aplica en maduración ni en vermicomposta. Sin volteos, se cuenta desde el inicio del lote. |
+| Fase estimada | Si la temperatura baja de 45 °C o más a 35–45 °C, y entre las dos mediciones hubo un volteo hasta 36 h antes de medir, se mantiene la fase termofílica con la explicación «La temperatura bajó porque volteaste X h antes de medir». |
+| Humedad | Un volteo **posterior** a la última medición marcado con riego (o con material seco) convierte la alerta de humedad baja (o alta) en una nota «Ya regaste / Ya agregaste material seco». Esa nota pide una medición para confirmarlo. |
+| Predicción | Diagnóstico con la acción «Voltea hoy: …». |
+| Gráficas del tablero | Línea vertical punteada ámbar en cada volteo que cae dentro del rango de las mediciones. |
+| Historial de compostas | Los volteos aparecen en la línea de tiempo. |
+| Exportación | Hoja **Volteos** (fecha, días desde el anterior, riego, material seco, quién lo registró, nota, corrección), también en el consolidado con columnas Lote y Compostera. `volteos.csv`, y en el Resumen las filas «Volteos registrados» y «Último volteo». |
+| DEMO | Los lotes de demostración incluyen un volteo al día siguiente de cada medición de 40 °C o más. |

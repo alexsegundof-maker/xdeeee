@@ -382,7 +382,7 @@ namespace Composta.Tests
                 XNamespace m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
                 XDocument Leer(string n) { using (var s = zip.GetEntry(n).Open()) return XDocument.Load(s); }
                 var hojas = Leer("xl/workbook.xml").Descendants(m + "sheet").Select(s => (string)s.Attribute("name")).ToArray();
-                CollectionAssert.AreEqual(new[] { "Lotes", "Mediciones", "Aportes", "Cambios", "Sobre este archivo" }, hojas);
+                CollectionAssert.AreEqual(new[] { "Lotes", "Mediciones", "Volteos", "Aportes", "Cambios", "Sobre este archivo" }, hojas);
                 var hojaLotes = Leer("xl/worksheets/sheet1.xml");
                 Assert.AreEqual(8, hojaLotes.Descendants(m + "row").Count());
                 var estados = hojaLotes.Descendants(m + "c").Where(c => ((string)c.Attribute("r")).StartsWith("E") && (string)c.Attribute("r") != "E1")
@@ -390,7 +390,7 @@ namespace Composta.Tests
                 Assert.AreEqual(4, estados.Count(e => e == "Cosechado"), string.Join(", ", estados));
                 Assert.AreEqual(3, estados.Count(e => e.StartsWith("Activo")));
                 int aportes = lotes.Sum(l => l.Aportes.Count);
-                Assert.AreEqual(aportes + 1, Leer("xl/worksheets/sheet3.xml").Descendants(m + "row").Count());
+                Assert.AreEqual(aportes + 1, Leer("xl/worksheets/sheet4.xml").Descendants(m + "row").Count());
             }
         }
     }

@@ -247,6 +247,102 @@ namespace Composta.Core.Lotes
 
         static string HumedadTexto(float h) => h > 0f ? Num(h) + " %" : "típica";
 
+        // ---------------- Volteos (Control Manual) ----------------
+        // Se permiten también en maduración (un volteo no agrega material). La duplicación se avisa en la UI.
+        public static ResultadoEdicion AgregarVolteo(Lote l, DateTime fechaUtc, bool conRiego, bool conMaterialSeco, string nota,
+                                                     string usuario, DateTime ahoraUtc)
+        {
+            var err = ComprobarVolteo(l) ?? ErrorFechaVolteo(l, fechaUtc, ahoraUtc);
+            if (err != null) return ResultadoEdicion.Error(err);
+            string aviso = AvisoVolteoCercano(l, fechaUtc, null);
+            var v = new VolteoCampo
+            {
+                Id = Guid.NewGuid().ToString("N"), FechaUtc = fechaUtc.Ticks, RegistradoUtc = ahoraUtc.Ticks,
+                ConRiego = conRiego, ConMaterialSeco = conMaterialSeco, Nota = ValidadorAporte.LimpiarNota(nota), Usuario = usuario
+            };
+            l.Volteos.Add(v);
+            Anotar(l, AccionCambio.Creacion, EntidadCambio.Volteo, v.Id, $"Volteo del {Fecha(v.FechaUtc)}{Extras(v)}", usuario, ahoraUtc);
+            return ResultadoEdicion.Ok(aviso == null ? "Volteo registrado." : "Volteo registrado. " + aviso, v.Id);
+        }
+
+        public static ResultadoEdicion EditarVolteo(Lote l, string id, DateTime fechaUtc, bool conRiego, bool conMaterialSeco, string nota,
+                                                    string usuario, DateTime ahoraUtc)
+        {
+            var err = ComprobarVolteo(l) ?? ErrorFechaVolteo(l, fechaUtc, ahoraUtc);
+            if (err != null) return ResultadoEdicion.Error(err);
+            var v = l.Volteos.Find(x => x != null && x.Id == id);
+            if (v == null) return ResultadoEdicion.Error("El volteo ya no existe.");
+            nota = ValidadorAporte.LimpiarNota(nota);
+            var cambios = new List<string>();
+            if (v.FechaUtc / TimeSpan.TicksPerMinute != fechaUtc.Ticks / TimeSpan.TicksPerMinute) cambios.Add($"fecha {Fecha(v.FechaUtc)} → {Fecha(fechaUtc.Ticks)}");
+            if (v.ConRiego != conRiego) cambios.Add(conRiego ? "marcó riego" : "quitó riego");
+            if (v.ConMaterialSeco != conMaterialSeco) cambios.Add(conMaterialSeco ? "marcó material seco" : "quitó material seco");
+            if ((v.Nota ?? "") != nota) cambios.Add("nota");
+            if (cambios.Count == 0) return ResultadoEdicion.Ok("No había cambios que guardar.", v.Id, true);
+            v.FechaUtc = fechaUtc.Ticks; v.ConRiego = conRiego; v.ConMaterialSeco = conMaterialSeco; v.Nota = nota;
+            v.EditadoPor = usuario; v.EditadoUtc = ahoraUtc.Ticks;
+            Anotar(l, AccionCambio.Edicion, EntidadCambio.Volteo, v.Id, "Cambió " + string.Join(", ", cambios), usuario, ahoraUtc);
+            return ResultadoEdicion.Ok("Volteo actualizado.", v.Id);
+        }
+
+        public static ResultadoEdicion EliminarVolteo(Lote l, string id, string usuario, DateTime ahoraUtc)
+        {
+            var err = ComprobarVolteo(l);
+            if (err != null) return ResultadoEdicion.Error(err);
+            int i = l.Volteos.FindIndex(x => x != null && x.Id == id);
+            if (i < 0) return ResultadoEdicion.Error("El volteo ya no existe.");
+            var v = l.Volteos[i];
+            l.Volteos.RemoveAt(i);
+            Anotar(l, AccionCambio.Eliminacion, EntidadCambio.Volteo, v.Id, $"Eliminó el volteo del {Fecha(v.FechaUtc)}{Extras(v)} (registrado por {v.Usuario})",
+                   usuario, ahoraUtc);
+            return ResultadoEdicion.Ok("Volteo eliminado.", v.Id);
+        }
+
+        static string ComprobarVolteo(Lote l)
+        {
+            var err = Comprobar(l, true);
+            if (err != null) return err.Replace("Las mediciones de campo son", "Los volteos son");
+            if (l.Volteos == null) l.Volteos = new List<VolteoCampo>();
+            return null;
+        }
+
+        // Un volteo no puede ser futuro ni anterior al inicio del lote
+        static string ErrorFechaVolteo(Lote l, DateTime fechaUtc, DateTime ahoraUtc)
+        {
+            if (!ValidadorFechaMedicion.ValidarUtc(fechaUtc, ahoraUtc, out var ef)) return ef;
+            if (l.CreadoUtc > 0 && fechaUtc.Ticks < l.CreadoUtc - TimeSpan.TicksPerMinute)
+                return $"La fecha del volteo ({Fecha(fechaUtc.Ticks)}) es anterior al inicio del lote ({Fecha(l.CreadoUtc)}).";
+            return null;
+        }
+
+        public const double HorasVolteoDuplicado = 12;
+
+        // Aviso (no bloquea) si ya hay otro volteo a menos de 12 h: suele ser un registro repetido
+        public static string AvisoVolteoCercano(Lote l, DateTime fechaUtc, string idExcluir)
+        {
+            if (l?.Volteos == null) return null;
+            foreach (var v in l.Volteos)
+            {
+                if (v == null || v.Id == idExcluir) continue;
+                double horas = Math.Abs(new TimeSpan(fechaUtc.Ticks - v.FechaUtc).TotalHours);
+                if (horas < HorasVolteoDuplicado)
+                    return $"Ojo: ya había un volteo registrado el {Fecha(v.FechaUtc)} (a {horas.ToString("0.#", C)} h). Si es el mismo, elimina uno de los dos.";
+            }
+            return null;
+        }
+
+        static string Extras(VolteoCampo v)
+            => (v.ConRiego ? " con riego" : "") + (v.ConMaterialSeco ? (v.ConRiego ? " y material seco" : " con material seco") : "");
+
+        // Volteos ordenados por fecha (los nulos se omiten)
+        public static List<VolteoCampo> VolteosOrdenados(Lote l)
+        {
+            var lista = new List<VolteoCampo>();
+            if (l?.Volteos != null) foreach (var v in l.Volteos) if (v != null) lista.Add(v);
+            lista.Sort((a, b) => a.FechaUtc.CompareTo(b.FechaUtc));
+            return lista;
+        }
+
         // ---------------- Maduración y cosecha (Control Manual) ----------------
         public static ResultadoEdicion BloquearMaduracion(Lote l, bool bloquear, string usuario, DateTime ahoraUtc)
         {
@@ -377,8 +473,13 @@ namespace Composta.Core.Lotes
                 Tipo = l.Tipo, PesoKg = l.PesoKg, RelacionCN = l.RelacionCN, HumedadInicial = l.HumedadInicial,
                 Aislamiento = l.Aislamiento, TempAmbiente = l.TempAmbiente, Semilla = l.Semilla,
                 CreadoPor = l.CreadoPor, CreadoUtc = l.CreadoUtc, ActualizadoUtc = l.ActualizadoUtc, TicksSimulados = l.TicksSimulados,
-                Comandos = new List<Comando>(), Aportes = new List<Aporte>(), Informes = new List<InformeCampo>(), Cambios = new List<CambioLote>()
+                Comandos = new List<Comando>(), Aportes = new List<Aporte>(), Informes = new List<InformeCampo>(), Cambios = new List<CambioLote>(),
+                Volteos = new List<VolteoCampo>()
             };
+            if (l.Volteos != null) foreach (var x in l.Volteos) if (x != null)
+                c.Volteos.Add(new VolteoCampo { Id = x.Id, FechaUtc = x.FechaUtc, RegistradoUtc = x.RegistradoUtc, ConRiego = x.ConRiego,
+                                                ConMaterialSeco = x.ConMaterialSeco, Nota = x.Nota, Usuario = x.Usuario,
+                                                EditadoPor = x.EditadoPor, EditadoUtc = x.EditadoUtc });
             if (l.Comandos != null) foreach (var x in l.Comandos) if (x != null)
                 c.Comandos.Add(new Comando { Tick = x.Tick, Tipo = x.Tipo, Valor = x.Valor, Usuario = x.Usuario, FechaUtc = x.FechaUtc, Ref = x.Ref });
             if (l.Aportes != null) foreach (var x in l.Aportes) if (x != null)
